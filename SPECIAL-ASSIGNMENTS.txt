@@ -1,0 +1,41 @@
+GEAMS SPECIAL ASSIGNMENTS (Police special force / individual officers)
+
+WHO SEES IT
+- HQ (staff with the Special Ops permission) and ONE control room: the one named when the assignment is created.
+- Any other control room joins only by a single-use INVITE CODE made for that assignment (it can be locked to one named control room).
+- Commanders and other officials join only by a single-use INVITE CODE made for that assignment, on  <your-server>/geams-special-ops-join.html
+  (no account needed). A code works once, for that assignment only, and expires after 24 hours.
+- Everyone else (other control rooms, Fire/Ambulance, HQ analysts) gets nothing: the server refuses them.
+
+HOW IT RUNS
+1. An HQ user creates it and becomes the INITIATOR. They get one code per officer (shown once).
+2. Officers open  <your-server>/geams-special-ops.html  and type their code. They share real GPS, status, messages, a hold-2-seconds help call,
+   photos/clips and optional live camera, and can chat and drop marks.
+3. HQ, the running control room, invited control rooms and invited officials share one chat and one set of map marks (pin, line, area) in near real time.
+   (The screens ask the server every 1.5 to 2 seconds. This is fast polling, not instant push.)
+4. ONLY THE INITIATOR can Resolve it. Resolving pauses sharing, chat and marking for everyone; officers' phones show "resolved" and wait.
+5. To REOPEN a resolved assignment, the initiator AND at least one other commander must both approve. Commanders are: HQ owner/supervisor,
+   a control-room commander (or a station sign-in without separate commander accounts), and officials invited as commanders.
+   Approvals are logged. When both are in, it continues running with everything intact.
+
+ENCRYPTION AND REPLAY
+- Positions, chat, map marks, events and every photo/clip are written to an encrypted record (AES-256-GCM, a different key per assignment,
+  every record tamper-checked). HQ and the control rooms on the assignment can REPLAY it: map, trails, chat and events on a timeline.
+- The master key is GEAMS_OPS_KEY (64 hex characters) or the file "ops.key" created next to the data file. KEEP A COPY OF IT SAFELY AND APART FROM
+  THE BACKUPS. Without it the records can never be read again. A wrong key is reported as damaged records, not hidden.
+- Honest limit: this protects the files on disk and in backups. The running server holds the key, so it does not protect against someone
+  who controls the server itself. The assignment's name, officers' names and roles, and who joined are kept in the normal data file (not encrypted).
+- Live video is NOT recorded. Photos and clips are the evidence copy.
+
+OTHER SETTINGS
+- GEAMS_ICE_SERVERS (optional, JSON): STUN/TURN servers for live video. Default is Google's public STUN only.
+
+HONEST LIMITS
+- Live video goes straight from the phone to the screen (WebRTC). On some mobile networks a direct connection is impossible; then a TURN relay is needed. Test on the real networks.
+- Live video uses a lot of mobile data. Up to 4 viewers per officer.
+- Position is shared only while the officer's page is open and the screen on. Phones may pause pages in the background.
+- GPS indoors/under cover can be wrong; HQ sees the phone's own accuracy figure.
+- Live positions are held in memory; after a server restart they reappear within seconds. Everything else is saved (encrypted).
+- Clips: max 40 MB each, 200 per assignment, stored on the server disk. Plan disk space and backups.
+- Officer and invite codes are the only login for those people. Hand them over in person or by a trusted channel.
+- Tracking officers needs the Police Service's own approval and legal review.

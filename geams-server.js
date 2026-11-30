@@ -110,7 +110,7 @@ const MIME = { '.html':'text/html; charset=utf-8', '.js':'text/javascript', '.cs
 const buildOf = (file) => { try { return crypto.createHash('sha1').update(fs.readFileSync(file)).digest('hex').slice(0, 8); } catch (e) { return ''; } };
 function injectBuild(file, buf) {
   const b = buildOf(file), s = buf.toString('utf8');
-  return Buffer.from(s.replace(/<\/head>/i, '<script>window.GEAMS_BUILD="' + b + '";window.GEAMS_FILE=' + JSON.stringify(path.basename(file)) + ';</script><script src="vendor/geams-diag.js"></script>' + (/vendor\/geams-i18n\.js/.test(s) ? '' : '<script src="vendor/geams-i18n.js"></script>') + '<script src="vendor/geams-guide.js"></script><script src="vendor/geams-a11y.js"></script><script src="vendor/geams-loginclear.js"></script>' + (/geams-(dispatch-app|fire-service|ambulance-service)\.html$/.test(file) ? '<script src="vendor/geams-roster.js"></script>' : '') + (/geams-(station|hq)-dashboard__1_\.html$/.test(file) ? '<script src="vendor/geams-bulk.js"></script>' : '') + (/geams-hq-dashboard__1_\.html$/.test(file) ? '<script src="vendor/geams-agency-admin.js"></script>' : '') + (/geams-(fire|ambulance)-service\.html$/.test(file) ? '<script src="vendor/geams-agency-banner.js"></script>' : '') + '</head>'), 'utf8');
+  return Buffer.from(s.replace(/<\/head>/i, '<script>window.GEAMS_BUILD="' + b + '";window.GEAMS_FILE=' + JSON.stringify(path.basename(file)) + ';</script><script src="vendor/geams-diag.js"></script>' + (/vendor\/geams-i18n\.js/.test(s) ? '' : '<script src="vendor/geams-i18n.js"></script>') + '<script src="vendor/geams-guide.js"></script><script src="vendor/geams-a11y.js"></script><script src="vendor/geams-loginclear.js"></script>' + (/geams-(dispatch-app|fire-service|ambulance-service)\.html$/.test(file) ? '<script src="vendor/geams-roster.js"></script>' : '') + (/geams-(station|hq)-dashboard__1_\.html$/.test(file) ? '<script src="vendor/geams-bulk.js"></script>' : '') + (/geams-(station|hq)-dashboard__1_\.html$/.test(file) ? '<script src="vendor/geams-ops-panel.js"></script>' : '') + (/geams-hq-dashboard__1_\.html$/.test(file) ? '<script src="vendor/geams-agency-admin.js"></script>' : '') + (/geams-(fire|ambulance)-service\.html$/.test(file) ? '<script src="vendor/geams-agency-banner.js"></script>' : '') + '</head>'), 'utf8');
 }
 
 /* Staff action log: who changed what and when. It records field names and status words, never names, phones or locations. */
@@ -225,6 +225,46 @@ function signToken(payload, ms) {
   const body = Buffer.from(JSON.stringify(p)).toString('base64url');
   return 'v1.' + body + '.' + crypto.createHmac('sha256', TOKEN_SECRET).update(body).digest('base64url');
 }
+const OPS_KEY = 'ops:assignments', OPS_CLIPS = 'ops:clips', MAX_CLIP = 40 * 1024 * 1024;
+const OPS_STATUSES = ['standby', 'en_route', 'in_position', 'engaged', 'need_support', 'withdrawing', 'done'];
+const opsLive = new Map(), opsRtc = new Map();      // live positions and video set-up are kept in memory only
+const opsRate = new Map();
+// Encrypted record of every assignment: AES-256-GCM, a different key per assignment derived from one master key.
+// The master key is GEAMS_OPS_KEY (64 hex characters) or a file "ops.key" next to the data file. Keep a copy of it somewhere safe and apart from the backups: without it nothing can be replayed.
+const OPS_MASTER = (() => {
+  const env = process.env.GEAMS_OPS_KEY; if (env && /^[0-9a-f]{64}$/i.test(env)) return Buffer.from(env, 'hex');
+  const kf = path.join(path.dirname(DATA_FILE), 'ops.key');
+  try { const t = fs.readFileSync(kf, 'utf8').trim(); if (/^[0-9a-f]{64}$/i.test(t)) return Buffer.from(t, 'hex'); } catch (e) {}
+  const k = crypto.randomBytes(32); try { fs.mkdirSync(path.dirname(kf), { recursive: true }); fs.writeFileSync(kf, k.toString('hex'), { mode: 0o600 }); } catch (e) { console.log('Could not save the special-assignments key file:', e.message); }
+  return k;
+})();
+const opsKeys = new Map(), opsKey = (aid) => { let k = opsKeys.get(aid); if (!k) { k = Buffer.from(crypto.hkdfSync('sha256', OPS_MASTER, Buffer.alloc(0), 'geams-ops|' + aid, 32)); opsKeys.set(aid, k); } return k; };
+const encBuf = (aid, buf) => { const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', opsKey(aid), iv); c.setAAD(Buffer.from(aid)); const ct = Buffer.concat([c.update(buf), c.final()]); return Buffer.concat([iv, c.getAuthTag(), ct]); };
+const decBuf = (aid, b) => { const d = crypto.createDecipheriv('aes-256-gcm', opsKey(aid), b.subarray(0, 12)); d.setAAD(Buffer.from(aid)); d.setAuthTag(b.subarray(12, 28)); return Buffer.concat([d.update(b.subarray(28)), d.final()]); };
+const opsLogFile = (aid) => path.join(BLOB_DIR, 'ops', String(aid).replace(/[^A-Za-z0-9_-]/g, ''), 'log.enc');
+function opsReadAll(aid) {
+  const out = { records: [], damaged: 0 }; let txt = ''; try { txt = fs.readFileSync(opsLogFile(aid), 'utf8'); } catch (e) { return out; }
+  for (const line of txt.split('\n')) { if (!line) continue; try { out.records.push(JSON.parse(decBuf(aid, Buffer.from(line, 'base64')).toString('utf8'))); } catch (e) { out.damaged++; } }
+  return out;
+}
+const opsMems = new Map();
+function opsApply(m, r) {
+  if (r.k === 'chat') m.chat.push({ seq: m.chat.length + 1, at: r.t, id: r.id, by: r.by, label: r.label, byId: r.byId, text: r.text });
+  else if (r.k === 'ann') { if (r.op === 'add') m.anns[r.ann.id] = r.ann; else if (r.op === 'del') delete m.anns[r.id]; }
+  else if (r.k === 'clip') m.clips.push({ id: r.id, mid: r.mid, by: r.by, mime: r.mime, size: r.size, at: r.t, note: r.note, lat: r.lat, lng: r.lng, sha256: r.sha256 });
+  else if (r.k === 'evt') { m.events.push(r); if (m.events.length > 300) m.events.shift(); }
+}
+function opsMem(aid) {
+  let m = opsMems.get(aid); if (m) return m; m = { chat: [], anns: {}, clips: [], events: [] };
+  for (const r of opsReadAll(aid).records) opsApply(m, r); opsMems.set(aid, m); return m;
+}
+function opsAppend(aid, rec) {
+  const m = opsMem(aid); rec.t = rec.t || Date.now(); const fp = opsLogFile(aid);
+  try { fs.mkdirSync(path.dirname(fp), { recursive: true }); fs.appendFileSync(fp, encBuf(aid, Buffer.from(JSON.stringify(rec))).toString('base64') + '\n'); mirror(fp); } catch (e) { console.log('special-assignment log write failed:', e.message); }
+  opsApply(m, rec);
+}
+setInterval(() => { const n = Date.now(); for (const [k, v] of opsRtc) if (v.exp < n) opsRtc.delete(k); }, 30000);
+let ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }]; try { if (process.env.GEAMS_ICE_SERVERS) ICE_SERVERS = JSON.parse(process.env.GEAMS_ICE_SERVERS); } catch (e) { console.log('GEAMS_ICE_SERVERS is not valid JSON; using the default STUN server'); }
 const CMD_KEY = 'registry:commanderAuth', AGENCY_KEY = 'registry:agencyHq';
 
 /* ── Who may use what (role-based access) ──
@@ -232,18 +272,18 @@ const CMD_KEY = 'registry:commanderAuth', AGENCY_KEY = 'registry:agencyHq';
  * The server checks the permission on the data and the action, so hiding a menu item is only a courtesy.
  * The role is read from the live account on every request, so a change by the owner (HQ) or HQ (control room) takes effect at once.
  * 'operator' is the old HQ role from before roles existed; it keeps full access so existing accounts do not break. */
-const HQ_ALL = ['overview', 'incidents', 'stations', 'officers', 'analytics', 'broadcast', 'security', 'tactical', 'replay', 'syshealth', 'stations.manage', 'officers.manage', 'accounts', 'import', 'backup'];
+const HQ_ALL = ['overview', 'incidents', 'stations', 'officers', 'analytics', 'broadcast', 'security', 'tactical', 'specialops', 'replay', 'syshealth', 'stations.manage', 'officers.manage', 'accounts', 'import', 'backup'];
 const HQ_ROLES = {
   admin: HQ_ALL, supervisor: HQ_ALL, operator: HQ_ALL,
-  duty: ['overview', 'incidents', 'stations', 'officers', 'broadcast', 'tactical'],
+  duty: ['overview', 'incidents', 'stations', 'officers', 'broadcast', 'tactical', 'specialops'],
   analyst: ['analytics'],   // counts only: no incident records, no replay
   auditor: ['overview', 'incidents', 'analytics', 'replay', 'security']
 };
-const LCR_ALL = ['dashboard', 'incidents', 'dispatch', 'comms', 'officers', 'officers.manage', 'evidence', 'replay', 'backup', 'reports', 'analytics', 'settings', 'import'];
+const LCR_ALL = ['dashboard', 'incidents', 'dispatch', 'comms', 'specialops', 'officers', 'officers.manage', 'evidence', 'replay', 'backup', 'reports', 'analytics', 'settings', 'import'];
 const LCR_ROLES = {
   commander: LCR_ALL,
-  supervisor: ['dashboard', 'incidents', 'dispatch', 'comms', 'officers', 'officers.manage', 'evidence', 'replay', 'reports', 'analytics'],
-  dispatcher: ['dashboard', 'incidents', 'dispatch', 'comms', 'officers', 'evidence'],
+  supervisor: ['dashboard', 'incidents', 'dispatch', 'comms', 'specialops', 'officers', 'officers.manage', 'evidence', 'replay', 'reports', 'analytics'],
+  dispatcher: ['dashboard', 'incidents', 'dispatch', 'comms', 'specialops', 'officers', 'evidence'],
   records: ['dashboard', 'incidents', 'evidence', 'replay', 'reports', 'analytics']
 };
 const HQ_ROLE_LIST = ['supervisor', 'duty', 'analyst', 'auditor'], LCR_ROLE_LIST = ['commander', 'supervisor', 'dispatcher', 'records'];
@@ -297,7 +337,7 @@ function rawToken(req, allowCookie) {
 }
 function sessionOf(req, allowCookie) {
   const p = verifyToken(rawToken(req, allowCookie)); if (!p) return null;
-  return { dev: p.d, role: p.r, user: p.u, cmd: p.cu ? { user: p.cu, name: p.cn, rank: p.cr, role: p.cl || 'commander' } : null, hqRole: p.hr, sid: p.s, lcr: p.l, badge: p.b, id: p.i, phone: p.p, verified: !!p.v, jti: p.jti, agency: p.ak, mc: !!p.mc, name: p.cn };
+  return { dev: p.d, role: p.r, user: p.u, cmd: p.cu ? { user: p.cu, name: p.cn, rank: p.cr, role: p.cl || 'commander' } : null, hqRole: p.hr, sid: p.s, lcr: p.l, badge: p.b, id: p.i, phone: p.p, verified: !!p.v, jti: p.jti, agency: p.ak, mc: !!p.mc, name: p.cn, oa: p.oa, om: p.om, oo: p.oo };
 }
 function issue(res, req, payload, ms) {
   const t = signToken(payload, ms);
@@ -419,6 +459,7 @@ function seedDefaultStations() {
 const AGENCY_ROLES = ['fire_hq', 'ambulance_hq'];
 const ALL_R = ['hq', 'lcr', 'officer', 'fire', 'ambulance', 'civilian'];
 const RULES = [
+  [/^ops:/, { r: 'server', w: 'server' }],   // special assignments: only the server touches them
   [/^registry:(stationAuth|unitAuth|unitPending|pushSubs|commanderAuth|authEpoch|faces|faceAudit|civRecovery|retentionLog|consents|feedback|clientErrors|staffLog|blocks|escalations|agencyHq|agencyEscalations|agencyChat)$/, { r: 'server', w: 'server' }],
   [/^hq:lockdown$/, { r: ALL_R, w: 'server' }],
   [/^hq:pilot$/, { r: ALL_R, w: 'server' }],
@@ -1030,7 +1071,7 @@ function kvGet(key, def) { return store[key] ? store[key].value : def; }
 function kvSet(key, value) {
   const cur = store[key], v = (cur ? cur.v : 0) + 1;
   store[key] = { value, v, ts: Date.now() }; scheduleSave(key);
-  if (!/^registry:(stationAuth|unitAuth|unitPending|pushSubs|commanderAuth|authEpoch|faces|faceAudit|civRecovery|retentionLog|consents|feedback|clientErrors|staffLog|blocks|escalations|agencyHq|agencyEscalations|agencyChat)$/.test(key)) broadcast({ key, v });
+  if (!/^registry:(stationAuth|unitAuth|unitPending|pushSubs|commanderAuth|authEpoch|faces|faceAudit|civRecovery|retentionLog|consents|feedback|clientErrors|staffLog|blocks|escalations|agencyHq|agencyEscalations|agencyChat)$/.test(key) && !/^ops:/.test(key)) broadcast({ key, v });
 }
 
 /* ── Officer, fire and ambulance accounts live on the server ── */
@@ -1466,6 +1507,247 @@ const server = http.createServer(async (req, res) => {
       for (const kk of [...fails.keys()]) if (kk.endsWith('|' + kind + '|' + String(cred.name).toLowerCase())) fails.delete(kk);
       console.log('crew password reset: ' + id + ' by ' + ses.role + ':' + ses.user); staffLog(ses, 'crew.password_reset', id, cred.name);
       return json(res, 200, { ok: true, name: cred.name, badge: cred.badge, password: pw, note: 'Give this temporary password to the crew member in person or by phone. They must choose their own at next sign-in.' });
+    }
+    // ═══ Special assignments (Police special force or individual officers) ═══
+    // One HQ user starts an assignment (the INITIATOR) and names one control room to run it with HQ. Officers join with one-time-issued codes.
+    // Other control rooms and officials (commanders etc.) join only through a single-use invite code made for that assignment.
+    // Everything an assignment produces (positions, chat, annotations, events, photos/clips) is written to an encrypted log (AES-256-GCM) so it can be replayed.
+    // Only the initiator can resolve; resolving is reversed only when the initiator and at least one other commander both approve the reopening.
+    if (p.startsWith('/api/ops/')) {
+      const A = () => Object.assign({}, kvGet(OPS_KEY, {}) || {});
+      const save = (all, a) => { all[a.id] = a; kvSet(OPS_KEY, all); };
+      const stName = (sid) => ((kvGet('registry:stations', {}) || {})[sid] || {}).name || sid;
+      const isInit = (ses, a) => ses.role === 'hq' && ses.user === a.createdBy;
+      const ofOf = (a, ses) => ses.role === 'opo' && a && a.officials && a.officials[ses.oo] && !a.officials[ses.oo].removed ? a.officials[ses.oo] : null;
+      // what is this session on this assignment? (null = no access at all)
+      const partOf = (ses, a) => {
+        if (!ses || !a) return null;
+        if (ses.role === 'hq') return can(ses, 'specialops') ? 'hq' : null;
+        if (ses.role === 'lcr') return can(ses, 'specialops') && !ses.mc && ((a.station && a.station === ses.sid) ? 'host' : (a.guests && a.guests[ses.sid]) ? 'guest' : null) || null;
+        if (ses.role === 'opo') return ofOf(a, ses) && ses.oa === a.id ? 'official' : null;
+        if (ses.role === 'ops') return ses.oa === a.id && a.members && a.members[ses.om] && !a.members[ses.om].removed ? 'officer' : null;
+        return null;
+      };
+      const isCmdr = (ses, a) => ses.role === 'hq' ? (isInit(ses, a) || ses.hqRole === 'admin' || ses.hqRole === 'supervisor') : ses.role === 'lcr' ? (!ses.cmd || ses.cmd.role === 'commander') : ses.role === 'opo' ? !!(ofOf(a, ses) || {}).commander : false;
+      const idOf = (ses, a) => {
+        if (ses.role === 'hq') return { id: 'hq:' + ses.user, name: ses.user, label: 'HQ' };
+        if (ses.role === 'lcr') return { id: 'lcr:' + ses.sid + ':' + (ses.cmd ? ses.cmd.user : (ses.name || 'station')), name: ses.name || 'Control room', label: stName(ses.sid) };
+        if (ses.role === 'opo') { const o = ofOf(a, ses) || {}; return { id: 'opo:' + ses.oo, name: o.name || 'Official', label: 'Official' }; }
+        const m = (a.members || {})[ses.om] || {}; return { id: 'ops:' + ses.om, name: m.name || 'Officer', label: 'Officer' };
+      };
+      const liveOf = (aid, mid) => { let m = opsLive.get(aid); if (!m) { m = {}; opsLive.set(aid, m); } return m[mid] || (m[mid] = { online: false, status: 'standby' }); };
+      const evt = (aid, e) => opsAppend(aid, Object.assign({ k: 'evt' }, e));
+      const codeNew = () => { const b = crypto.randomBytes(8); const c = [...b].map(x => ALPHA[x % ALPHA.length]).join(''); return c.slice(0, 4) + '-' + c.slice(4, 8); };
+      const codeHash = (c, kind) => crypto.createHash('sha256').update((kind || 'ops') + '|' + String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '')).digest('hex');
+      const clipOk = (m) => /^(image\/(jpeg|png|webp)|video\/(webm|mp4|quicktime)|audio\/(webm|mp4|mpeg|ogg))(;|$)/i.test(m);
+      const rate = (key, n, ms) => { const now = Date.now(), r = opsRate.get(key) || []; const keep = r.filter(t => now - t < ms); if (keep.length >= n) { opsRate.set(key, keep); return false; } keep.push(now); opsRate.set(key, keep); return true; };
+      const pubA = (a, ses) => {
+        const mem = opsMem(a.id), part = ses ? partOf(ses, a) : null, init = ses ? isInit(ses, a) : false;
+        return { id: a.id, name: a.name, station: a.station || null, stationName: a.station ? stName(a.station) : null, notes: a.notes || '', status: a.status, createdAt: a.createdAt, initiator: a.createdBy, endedAt: a.resolvedAt || null, resolvedBy: a.resolvedBy || null,
+          you: ses ? { part, initiator: init, commander: ses ? isCmdr(ses, a) : false, id: idOf(ses, a).id } : null,
+          canResolve: init && a.status === 'active', canInvite: !!ses && (init || (ses.role === 'hq' && ses.hqRole === 'admin')) && a.status === 'active',
+          reopen: a.status === 'resolved' ? { approvals: ((a.reopen && a.reopen.approvals) || []).map(x => ({ name: x.name, label: x.label, initiator: !!x.initiator, at: x.at })), needs: 'The initiator (' + a.createdBy + ') and at least one other commander must both approve' } : null,
+          guests: Object.entries(a.guests || {}).map(([sid, g]) => ({ sid, name: stName(sid), at: g.at })),
+          officials: Object.values(a.officials || {}).filter(o => !o.removed).map(o => ({ id: o.id, name: o.name, commander: !!o.commander, joinedAt: o.joinedAt })),
+          invites: ses && (init || (ses.role === 'hq' && ses.hqRole === 'admin')) ? Object.values(a.invites || {}).filter(i => !i.used && i.exp > Date.now()).map(i => ({ id: i.id, kind: i.kind, target: i.target ? stName(i.target) : null, name: i.name || '', commander: !!i.commander, exp: i.exp })) : [],
+          events: mem.events.slice(-60), chatSeq: mem.chat.length, anns: Object.values(mem.anns),
+          members: Object.values(a.members || {}).filter(m => !m.removed).map(m => { const l = liveOf(a.id, m.id), watchers = [...opsRtc.values()].filter(v => v.aid === a.id && v.mid === m.id && v.answer && v.exp > Date.now()).length;
+            return { id: m.id, name: m.name, role: m.role || '', joinedAt: m.joinedAt || null, lastSeen: l.at || m.lastSeen || null, online: !!l.at && Date.now() - l.at < 20000, status: l.status, note: l.note || '', lat: l.lat == null ? null : l.lat, lng: l.lng == null ? null : l.lng, acc: l.acc == null ? null : l.acc, speed: l.speed == null ? null : l.speed, heading: l.heading == null ? null : l.heading, battery: l.battery == null ? null : l.battery,
+              video: !!l.video && Date.now() - (l.videoAt || 0) < 30000, watchers, panicAt: l.panicAt || null, panicAck: l.panicAck || null, trail: (l.trail || []).slice(-60) }; }),
+          clips: mem.clips.slice(-30).reverse() };
+      };
+      const chatOut = (a, since) => { const c = opsMem(a.id).chat; return { seq: c.length, msgs: c.slice(Math.max(0, since)).slice(0, 200) }; };
+      const annClean = (b, who) => {
+        const kind = ['pin', 'line', 'area'].includes(b.kind) ? b.kind : null; if (!kind) return { error: 'Choose pin, line or area' };
+        const pts = Array.isArray(b.pts) ? b.pts.slice(0, 50).map(q => ({ lat: Number(q && q.lat), lng: Number(q && q.lng) })) : [];
+        if (pts.some(q => !isFinite(q.lat) || !isFinite(q.lng) || Math.abs(q.lat) > 90 || Math.abs(q.lng) > 180)) return { error: 'Bad map position' };
+        if ((kind === 'pin' && pts.length !== 1) || (kind === 'line' && pts.length < 2) || (kind === 'area' && pts.length < 3)) return { error: kind === 'pin' ? 'A pin needs one point' : kind === 'line' ? 'A line needs at least 2 points' : 'An area needs at least 3 points' };
+        const color = /^#[0-9a-fA-F]{6}$/.test(String(b.color || '')) ? String(b.color) : '#f59e0b';
+        return { id: 'n' + crypto.randomBytes(4).toString('hex'), kind, pts: pts.map(q => ({ lat: +q.lat.toFixed(6), lng: +q.lng.toFixed(6) })), label: clean(b.label, 80), color, by: who.name, byLabel: who.label, byId: who.id, at: Date.now() };
+      };
+
+      if (p === '/api/ops/join' && req.method === 'POST') {
+        const b = await readBody(req), k = clientIp(req) + '|ops'; const wait = lockedOut(k); if (wait) return json(res, 429, { error: 'Too many wrong codes. Try again in ' + Math.ceil(wait / 60) + ' min.' });
+        const h = codeHash(b.code), all = A(); let hit = null;
+        for (const a of Object.values(all)) if (a.status !== 'ended') for (const m of Object.values(a.members || {})) if (!m.removed && m.codeHash && eq(m.codeHash, h)) hit = { a, m };
+        if (!hit || String(b.code || '').replace(/[^A-Za-z0-9]/g, '').length < 6) { noteFail(k); return json(res, 401, { error: 'That code is not right, or it was replaced.' }); }
+        fails.delete(k); const a2 = Object.assign({}, hit.a, { members: Object.assign({}, hit.a.members, { [hit.m.id]: Object.assign({}, hit.m, { joinedAt: hit.m.joinedAt || Date.now() }) }) }); save(all, a2); evt(a2.id, { type: 'joined', mid: hit.m.id, name: hit.m.name });
+        return json(res, 200, { token: issue(res, req, { r: 'ops', oa: a2.id, om: hit.m.id, u: 'ops-' + hit.m.id, cn: hit.m.name }, SESSION_MS), assignment: { id: a2.id, name: a2.name, notes: a2.notes || '', status: a2.status }, member: { id: hit.m.id, name: hit.m.name, role: hit.m.role || '' }, expires: Date.now() + SESSION_MS });
+      }
+      if (p === '/api/ops/official/join' && req.method === 'POST') {          // a commander or other official, using a single-use invite code made for one assignment
+        const b = await readBody(req), k = clientIp(req) + '|opo'; const wait = lockedOut(k); if (wait) return json(res, 429, { error: 'Too many wrong codes. Try again in ' + Math.ceil(wait / 60) + ' min.' });
+        const h = codeHash(b.code, 'inv'), nm = clean(b.name, 60), all = A(); let hit = null;
+        for (const a of Object.values(all)) if (a.status === 'active') for (const i of Object.values(a.invites || {})) if (i.kind === 'official' && !i.used && i.exp > Date.now() && eq(i.hash, h)) hit = { a, i };
+        if (!hit) { noteFail(k); return json(res, 401, { error: 'That invite code is not right, was already used, or has expired.' }); }
+        const nm2 = nm || hit.i.name; if (nm2.length < 2) return json(res, 400, { error: 'Enter your name' });
+        fails.delete(k); const oid = 'o' + crypto.randomBytes(3).toString('hex'), a2 = Object.assign({}, hit.a, { invites: Object.assign({}, hit.a.invites, { [hit.i.id]: Object.assign({}, hit.i, { used: true, usedAt: Date.now(), usedBy: nm2 }) }), officials: Object.assign({}, hit.a.officials, { [oid]: { id: oid, name: nm2, commander: !!hit.i.commander, joinedAt: Date.now() } }) }); save(all, a2); evt(a2.id, { type: 'official_joined', name: nm2, commander: !!hit.i.commander });
+        return json(res, 200, { token: issue(res, req, { r: 'opo', oa: a2.id, oo: oid, u: 'opo-' + oid, cn: nm2 }, 12 * 3600 * 1000), assignment: { id: a2.id, name: a2.name }, official: { id: oid, name: nm2, commander: !!hit.i.commander } });
+      }
+      const ses = sessionOf(req, req.method === 'GET'); if (!ses) return json(res, 401, { error: 'Sign in required' });
+
+      // ── officer in the field ──
+      if (ses.role === 'ops') {
+        const all = A(), a = all[ses.oa], m = a && a.members && a.members[ses.om];
+        if (!a || !m || m.removed || a.status === 'ended') return json(res, 401, { error: 'You were removed from this assignment. Ask HQ for a new code.' });
+        const l = liveOf(a.id, m.id), me = idOf(ses, a), resolved = a.status !== 'active';
+        if (p === '/api/ops/me' && req.method === 'GET') return json(res, 200, { assignment: { id: a.id, name: a.name, notes: a.notes || '', status: a.status }, member: { id: m.id, name: m.name, role: m.role || '' }, status: l.status, panicAt: l.panicAt || null, panicAck: l.panicAck || null });
+        if (p === '/api/ops/ice' && req.method === 'GET') return json(res, 200, { iceServers: ICE_SERVERS });
+        if (p === '/api/ops/chat' && req.method === 'GET') return json(res, 200, chatOut(a, parseInt(u.searchParams.get('since') || '0', 10) || 0));
+        if (p === '/api/ops/ann' && req.method === 'GET') return json(res, 200, { anns: Object.values(opsMem(a.id).anns) });
+        if (resolved) return json(res, 409, { error: 'This assignment has been resolved. Sharing is paused until it is reopened.', state: a.status });
+        if (p === '/api/ops/chat' && req.method === 'POST') { const b = await readBody(req), tx = clean(b.text, 500); if (!tx) return json(res, 400, { error: 'Write a message' }); if (!rate('chat|' + me.id, 20, 10000)) return json(res, 429, { error: 'Slow down' }); opsAppend(a.id, { k: 'chat', id: 'c' + crypto.randomBytes(4).toString('hex'), by: me.name, label: me.label, byId: me.id, text: tx }); return json(res, 200, { ok: true }); }
+        if (p === '/api/ops/ann' && req.method === 'POST') {
+          const b = await readBody(req); if (b.op === 'del') { const x = opsMem(a.id).anns[String(b.id || '')]; if (!x || x.byId !== me.id) return json(res, 403, { error: 'You can remove only your own marks' }); opsAppend(a.id, { k: 'ann', op: 'del', id: x.id, by: me.name }); return json(res, 200, { ok: true }); }
+          if (!rate('ann|' + me.id, 20, 10000)) return json(res, 429, { error: 'Slow down' }); const an = annClean(b, me); if (an.error) return json(res, 400, an); opsAppend(a.id, { k: 'ann', op: 'add', ann: an }); return json(res, 200, { ok: true, ann: an });
+        }
+        if (p === '/api/ops/ping' && req.method === 'POST') {
+          const b = await readBody(req), now = Date.now();
+          if (l.pingAt && now - l.pingAt < 700) return json(res, 200, { ok: true, skipped: true });
+          const num = (v, lo, hi) => (typeof v === 'number' && isFinite(v) && v >= lo && v <= hi) ? v : null;
+          const lat = num(b.lat, -90, 90), lng = num(b.lng, -180, 180);
+          if (typeof b.status === 'string') { if (!OPS_STATUSES.includes(b.status)) return json(res, 400, { error: 'Unknown status' }); if (b.status !== l.status) { l.status = b.status; evt(a.id, { type: 'status', mid: m.id, name: m.name, status: b.status }); } }
+          if (typeof b.note === 'string') l.note = clean(b.note, 140);
+          if (lat != null && lng != null) { l.lat = lat; l.lng = lng; l.acc = num(b.acc, 0, 100000); l.speed = num(b.speed, 0, 400); l.heading = num(b.heading, 0, 360); l.posAt = now; l.trail = (l.trail || []).slice(-299); l.trail.push({ lat, lng, at: now }); }
+          const bat = num(b.battery, 0, 100); if (bat != null) l.battery = Math.round(bat);
+          l.at = now; l.pingAt = now; l.online = true;
+          if (lat != null && lng != null) opsAppend(a.id, { k: 'pos', m: m.id, lat, lng, acc: l.acc, spd: l.speed, hdg: l.heading, bat: l.battery == null ? null : l.battery, st: l.status });
+          return json(res, 200, { ok: true, panicAck: l.panicAck || null, watchers: [...opsRtc.values()].filter(v => v.aid === a.id && v.mid === m.id && v.exp > now).length });
+        }
+        if (p === '/api/ops/panic' && req.method === 'POST') { l.panicAt = Date.now(); l.panicAck = null; l.at = Date.now(); evt(a.id, { type: 'panic', mid: m.id, name: m.name, lat: l.lat == null ? null : l.lat, lng: l.lng == null ? null : l.lng }); staffLog({ role: 'ops', user: m.id }, 'ops.panic', a.id, m.name, a.station); return json(res, 200, { ok: true, at: l.panicAt }); }
+        if (p === '/api/ops/panic/cancel' && req.method === 'POST') { l.panicAt = null; l.panicAck = null; evt(a.id, { type: 'panic_cancel', mid: m.id, name: m.name }); return json(res, 200, { ok: true }); }
+        if (p === '/api/ops/leave' && req.method === 'POST') { l.online = false; l.at = 0; l.video = false; for (const [vid, v] of opsRtc) if (v.mid === m.id && v.aid === a.id) opsRtc.delete(vid); return json(res, 200, { ok: true }); }
+        if (p === '/api/ops/live' && req.method === 'POST') { const b = await readBody(req); l.video = !!b.on; l.videoAt = Date.now(); if (!l.video) for (const [vid, v] of opsRtc) if (v.mid === m.id && v.aid === a.id) opsRtc.delete(vid); evt(a.id, { type: l.video ? 'video_on' : 'video_off', mid: m.id, name: m.name }); return json(res, 200, { ok: true }); }
+        if (p === '/api/ops/rtc/poll' && req.method === 'GET') {
+          if (l.video) l.videoAt = Date.now();
+          const out = { watch: [], answers: [] };
+          for (const [vid, v] of opsRtc) { if (v.exp < Date.now()) { opsRtc.delete(vid); continue; } if (v.aid !== a.id || v.mid !== m.id) continue; if (!v.offer && !v.sent) { v.sent = true; out.watch.push({ vid }); } if (v.answer && !v.answerSent) { v.answerSent = true; out.answers.push({ vid, sdp: v.answer }); } if (v.closed) { out.closed = (out.closed || []).concat(vid); opsRtc.delete(vid); } }
+          return json(res, 200, out);
+        }
+        if (p === '/api/ops/rtc/offer' && req.method === 'POST') { const b = await readBody(req), v = opsRtc.get(String(b.vid || '')); if (!v || v.aid !== a.id || v.mid !== m.id) return json(res, 404, { error: 'No such viewer' }); if (typeof b.sdp !== 'string' || b.sdp.length > 60000) return json(res, 400, { error: 'Bad offer' }); v.offer = b.sdp; return json(res, 200, { ok: true }); }
+        if (p === '/api/ops/clip' && req.method === 'PUT') {
+          const ct = String(req.headers['content-type'] || ''); if (!clipOk(ct)) return json(res, 400, { error: 'Send a photo, video or audio clip' });
+          const mem = opsMem(a.id); if (mem.clips.length >= 200) return json(res, 400, { error: 'This assignment already holds 200 clips' });
+          const buf = await readRaw(req, MAX_CLIP); if (!buf.length) return json(res, 400, { error: 'Empty clip' });
+          const id = 'c' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex'), dir = path.join(BLOB_DIR, 'ops', safeSeg(a.id)); fs.mkdirSync(dir, { recursive: true }); const fp = path.join(dir, id + '.enc'); fs.writeFileSync(fp, encBuf(a.id, buf)); mirror(fp);
+          const sha = crypto.createHash('sha256').update(buf).digest('hex'), q = u.searchParams, latq = parseFloat(q.get('lat')), lngq = parseFloat(q.get('lng'));
+          const meta = { id, mid: m.id, by: m.name, mime: ct.split(';')[0].toLowerCase(), size: buf.length, note: clean(q.get('note') || '', 140), lat: isFinite(latq) ? latq : null, lng: isFinite(lngq) ? lngq : null, sha256: sha };
+          opsAppend(a.id, Object.assign({ k: 'clip' }, meta)); return json(res, 200, { ok: true, clip: Object.assign({ at: Date.now() }, meta) });
+        }
+        return json(res, 403, { error: 'Not available to an officer on assignment' });
+      }
+
+      // ── HQ, control rooms and invited officials ──
+      if (ses.role !== 'hq' && ses.role !== 'lcr' && ses.role !== 'opo') return json(res, 403, { error: 'Not available to your role' });
+      if (ses.mc) return json(res, 403, { error: 'Choose your own password first' });
+      if (p === '/api/ops/ice' && req.method === 'GET') return json(res, 200, { iceServers: ICE_SERVERS });
+      if (p === '/api/ops/list' && req.method === 'GET') {
+        if (ses.role === 'hq' && !can(ses, 'specialops')) return json(res, 403, { error: 'Your HQ role cannot see special assignments' });
+        const list = Object.values(A()).filter(a => a.status !== 'ended' && partOf(ses, a)).sort((x, y) => (x.status === y.status ? 0 : x.status === 'active' ? -1 : 1) || y.createdAt - x.createdAt).slice(0, 40).map(a => pubA(a, ses));
+        return json(res, 200, { assignments: list, now: Date.now(), canCreate: ses.role === 'hq' && can(ses, 'specialops'), role: ses.role });
+      }
+      if (p === '/api/ops/assignment' && req.method === 'POST') {
+        const b = await readBody(req), act = String(b.action || 'create'), all = A();
+        if (ses.role === 'opo') {                                    // an invited commander may only take part in reopening
+          if (act !== 'reopen') return json(res, 403, { error: 'Not available to an invited official' });
+        } else if (ses.role === 'lcr' && act !== 'reopen') return json(res, 403, { error: 'Only HQ can create or change special assignments' });
+        if (ses.role === 'hq' && !can(ses, 'specialops')) return json(res, 403, { error: 'Your HQ role cannot manage special assignments' });
+        if (!bump('opsm|' + whoOf(ses), 80, 3600000)) return json(res, 429, { error: 'Too many changes. Try again later.' });
+        if (act === 'create') {
+          const name = clean(b.name, 80); if (name.length < 3) return json(res, 400, { error: 'Give the assignment a name (at least 3 letters)' });
+          const sid = b.station ? String(b.station) : null; if (sid && !(kvGet('registry:stations', {}) || {})[sid]) return json(res, 400, { error: 'That control room does not exist' });
+          const ms = Array.isArray(b.members) ? b.members.slice(0, 12) : []; if (!ms.length) return json(res, 400, { error: 'Add at least one officer' });
+          if (Object.values(all).filter(x => x.status === 'active').length >= 25) return json(res, 400, { error: 'At most 25 active assignments. Resolve one first.' });
+          const id = 'OP-' + crypto.randomBytes(4).toString('hex').toUpperCase(), members = {}, codes = [];
+          for (const x of ms) { const nm = clean(x && x.name, 60); if (nm.length < 2) return json(res, 400, { error: 'Every officer needs a name' }); const mid = 'm' + crypto.randomBytes(3).toString('hex'), code = codeNew(); members[mid] = { id: mid, name: nm, role: clean(x.role, 40), codeHash: codeHash(code), created: Date.now() }; codes.push({ mid, name: nm, code }); }
+          const a = { id, name, station: sid, notes: clean(b.notes, 300), status: 'active', createdAt: Date.now(), createdBy: ses.user, members, guests: {}, officials: {}, invites: {} }; save(all, a); evt(id, { type: 'created', by: ses.user }); staffLog(ses, 'ops.created', id, name, sid);
+          return json(res, 200, { ok: true, assignment: pubA(a, ses), codes, note: 'Each code is shown once. Give it to that officer in person or by a trusted channel.' });
+        }
+        const a = all[String(b.id || '')]; if (!a || a.status === 'ended') return json(res, 404, { error: 'No such assignment' });
+        if (!partOf(ses, a)) return json(res, 403, { error: 'Not your assignment' });
+        if (act === 'resolve') {
+          if (!isInit(ses, a)) return json(res, 403, { error: 'Only the officer who started this assignment (' + a.createdBy + ') can resolve it' });
+          if (a.status !== 'active') return json(res, 400, { error: 'It is already resolved' });
+          const a2 = Object.assign({}, a, { status: 'resolved', resolvedAt: Date.now(), resolvedBy: ses.user, reopen: { approvals: [] } }); save(all, a2); evt(a.id, { type: 'resolved', by: ses.user, note: clean(b.note, 200) });
+          for (const [vid, v] of opsRtc) if (v.aid === a.id) opsRtc.delete(vid); const lm = opsLive.get(a.id); if (lm) for (const k in lm) { lm[k].video = false; lm[k].online = false; }
+          staffLog(ses, 'ops.resolved', a.id, a.name, a.station); return json(res, 200, { ok: true });
+        }
+        if (act === 'reopen') {
+          if (a.status !== 'resolved') return json(res, 400, { error: 'It is not resolved' }); if (!isCmdr(ses, a)) return json(res, 403, { error: 'Only commanders can approve reopening' });
+          const me = idOf(ses, a), ap = ((a.reopen && a.reopen.approvals) || []).slice(); if (ap.some(x => x.id === me.id)) return json(res, 200, { ok: true, reopened: false, approvals: ap.length, note: 'You already approved. Waiting for the others.' });
+          ap.push({ id: me.id, name: me.name, label: me.label, initiator: isInit(ses, a), at: Date.now() }); evt(a.id, { type: 'reopen_approved', by: me.name, label: me.label, initiator: isInit(ses, a) });
+          const ok = ap.some(x => x.initiator) && ap.length >= 2;
+          const a2 = Object.assign({}, a, ok ? { status: 'active', resolvedAt: null, resolvedBy: null, reopen: null } : { reopen: { approvals: ap } }); save(all, a2);
+          if (ok) { evt(a.id, { type: 'reopened', by: ap.map(x => x.name).join(' + ') }); staffLog(ses, 'ops.reopened', a.id, a.name, a.station); }
+          return json(res, 200, { ok: true, reopened: ok, approvals: ap.length, needs: ok ? '' : (ap.some(x => x.initiator) ? 'Waiting for a second commander' : 'Waiting for the initiator (' + a.createdBy + ') and one more commander') });
+        }
+        if (ses.role !== 'hq') return json(res, 403, { error: 'Only HQ can change this' });
+        if (a.status !== 'active') return json(res, 400, { error: 'This assignment is resolved. Reopen it first.' });
+        if (act === 'addmember') { const nm = clean(b.name, 60); if (nm.length < 2) return json(res, 400, { error: 'Enter the officer\'s name' }); if (Object.values(a.members).filter(m => !m.removed).length >= 20) return json(res, 400, { error: 'At most 20 officers per assignment' }); const mid = 'm' + crypto.randomBytes(3).toString('hex'), code = codeNew(); save(all, Object.assign({}, a, { members: Object.assign({}, a.members, { [mid]: { id: mid, name: nm, role: clean(b.role, 40), codeHash: codeHash(code), created: Date.now() } }) })); evt(a.id, { type: 'member_added', name: nm, by: ses.user }); staffLog(ses, 'ops.member_added', a.id, nm, a.station); return json(res, 200, { ok: true, codes: [{ mid, name: nm, code }] }); }
+        if (act === 'invite') {
+          if (!(isInit(ses, a) || ses.hqRole === 'admin')) return json(res, 403, { error: 'Only the initiator (or the HQ owner) can invite' });
+          const kind = b.kind === 'station' ? 'station' : 'official'; let target = null;
+          if (kind === 'station') { if (b.target) { target = String(b.target); if (!(kvGet('registry:stations', {}) || {})[target]) return json(res, 400, { error: 'That control room does not exist' }); if (target === a.station) return json(res, 400, { error: 'That control room already runs this assignment' }); } }
+          if (Object.values(a.invites || {}).filter(i => !i.used && i.exp > Date.now()).length >= 20) return json(res, 400, { error: 'Too many unused invites. Cancel some first.' });
+          const iid = 'i' + crypto.randomBytes(3).toString('hex'), code = codeNew(), inv = { id: iid, kind, hash: codeHash(code, 'inv'), target, name: kind === 'official' ? clean(b.name, 60) : '', commander: kind === 'official' ? !!b.commander : true, exp: Date.now() + 24 * 3600 * 1000, created: Date.now(), by: ses.user };
+          save(all, Object.assign({}, a, { invites: Object.assign({}, a.invites, { [iid]: inv }) })); evt(a.id, { type: 'invite_made', kind, by: ses.user, target: target ? stName(target) : '' }); staffLog(ses, 'ops.invite', a.id, kind + (target ? ':' + target : ''), a.station);
+          return json(res, 200, { ok: true, invite: { id: iid, code, kind, target: target ? stName(target) : null, exp: inv.exp }, note: 'Shown once. It works one time only, for this assignment only, and expires in 24 hours.' });
+        }
+        if (act === 'cancelinvite') { const i = (a.invites || {})[String(b.iid || '')]; if (!i) return json(res, 404, { error: 'No such invite' }); if (!(isInit(ses, a) || ses.hqRole === 'admin')) return json(res, 403, { error: 'Only the initiator can cancel invites' }); save(all, Object.assign({}, a, { invites: Object.assign({}, a.invites, { [i.id]: Object.assign({}, i, { used: true, usedBy: '(cancelled)' }) }) })); return json(res, 200, { ok: true }); }
+        if (act === 'removeguest') { if (!isInit(ses, a)) return json(res, 403, { error: 'Only the initiator can remove a control room' }); const g = Object.assign({}, a.guests); delete g[String(b.sid || '')]; save(all, Object.assign({}, a, { guests: g })); evt(a.id, { type: 'guest_removed', by: ses.user, target: stName(String(b.sid || '')) }); return json(res, 200, { ok: true }); }
+        if (act === 'removeofficial') { if (!isInit(ses, a)) return json(res, 403, { error: 'Only the initiator can remove an official' }); const o = (a.officials || {})[String(b.oid || '')]; if (!o) return json(res, 404, { error: 'No such official' }); save(all, Object.assign({}, a, { officials: Object.assign({}, a.officials, { [o.id]: Object.assign({}, o, { removed: true }) }) })); evt(a.id, { type: 'official_removed', by: ses.user, name: o.name }); return json(res, 200, { ok: true }); }
+        const m = a.members[String(b.mid || '')]; if (!m || m.removed) return json(res, 404, { error: 'No such officer on this assignment' });
+        if (act === 'resetcode') { const code = codeNew(); save(all, Object.assign({}, a, { members: Object.assign({}, a.members, { [m.id]: Object.assign({}, m, { codeHash: codeHash(code) }) }) })); staffLog(ses, 'ops.code_reset', a.id, m.name, a.station); return json(res, 200, { ok: true, codes: [{ mid: m.id, name: m.name, code }] }); }
+        if (act === 'removemember') { save(all, Object.assign({}, a, { members: Object.assign({}, a.members, { [m.id]: Object.assign({}, m, { removed: true, codeHash: null }) }) })); evt(a.id, { type: 'member_removed', name: m.name, by: ses.user }); const lm = opsLive.get(a.id); if (lm) delete lm[m.id]; for (const [vid, v] of opsRtc) if (v.mid === m.id && v.aid === a.id) opsRtc.delete(vid); staffLog(ses, 'ops.member_removed', a.id, m.name, a.station); return json(res, 200, { ok: true }); }
+        return json(res, 400, { error: 'Unknown action' });
+      }
+      if (p === '/api/ops/redeem' && req.method === 'POST') {          // another control room joins using a single-use invite code
+        if (ses.role !== 'lcr' || !can(ses, 'specialops')) return json(res, 403, { error: 'Only a control room can use a control-room invite' });
+        const b = await readBody(req), k = clientIp(req) + '|opr'; const wait = lockedOut(k); if (wait) return json(res, 429, { error: 'Too many wrong codes. Try again in ' + Math.ceil(wait / 60) + ' min.' });
+        const h = codeHash(b.code, 'inv'), all = A(); let hit = null;
+        for (const a of Object.values(all)) if (a.status === 'active') for (const i of Object.values(a.invites || {})) if (i.kind === 'station' && !i.used && i.exp > Date.now() && eq(i.hash, h) && (!i.target || i.target === ses.sid)) hit = { a, i };
+        if (!hit) { noteFail(k); return json(res, 401, { error: 'That invite code is not right, was already used, is for another control room, or has expired.' }); }
+        fails.delete(k); const a2 = Object.assign({}, hit.a, { invites: Object.assign({}, hit.a.invites, { [hit.i.id]: Object.assign({}, hit.i, { used: true, usedAt: Date.now(), usedBy: ses.sid }) }), guests: Object.assign({}, hit.a.guests, { [ses.sid]: { at: Date.now(), by: ses.name || '' } }) }); save(all, a2); evt(a2.id, { type: 'guest_joined', target: stName(ses.sid), by: ses.name || '' }); staffLog(ses, 'ops.joined_by_invite', a2.id, ses.sid, ses.sid);
+        return json(res, 200, { ok: true, assignment: { id: a2.id, name: a2.name } });
+      }
+      // everything below needs access to one named assignment
+      const aid0 = ses.role === 'opo' ? ses.oa : String((req.method === 'GET' ? u.searchParams.get('aid') : null) || '');
+      const body0 = req.method === 'POST' ? await readBody(req) : null; const aid = aid0 || String((body0 && body0.aid) || '');
+      const a = A()[aid]; const part = partOf(ses, a); if (!a || a.status === 'ended' || !part) return json(res, 403, { error: 'Not your assignment' });
+      const me = idOf(ses, a), writable = a.status === 'active';
+      if (p === '/api/ops/chat' && req.method === 'GET') return json(res, 200, chatOut(a, parseInt(u.searchParams.get('since') || '0', 10) || 0));
+      if (p === '/api/ops/chat' && req.method === 'POST') { if (!writable) return json(res, 409, { error: 'This assignment is resolved' }); const tx = clean(body0.text, 500); if (!tx) return json(res, 400, { error: 'Write a message' }); if (!rate('chat|' + me.id, 20, 10000)) return json(res, 429, { error: 'Slow down' }); opsAppend(a.id, { k: 'chat', id: 'c' + crypto.randomBytes(4).toString('hex'), by: me.name, label: me.label, byId: me.id, text: tx }); return json(res, 200, { ok: true }); }
+      if (p === '/api/ops/ann' && req.method === 'POST') {
+        if (!writable) return json(res, 409, { error: 'This assignment is resolved' }); const b = body0;
+        if (b.op === 'del') { const x = opsMem(a.id).anns[String(b.id || '')]; if (!x) return json(res, 404, { error: 'No such mark' }); if (!(x.byId === me.id || part === 'hq' || part === 'host')) return json(res, 403, { error: 'You can remove only your own marks' }); opsAppend(a.id, { k: 'ann', op: 'del', id: x.id, by: me.name }); return json(res, 200, { ok: true }); }
+        if (!rate('ann|' + me.id, 30, 10000)) return json(res, 429, { error: 'Slow down' }); const an = annClean(b, me); if (an.error) return json(res, 400, an); opsAppend(a.id, { k: 'ann', op: 'add', ann: an }); return json(res, 200, { ok: true, ann: an });
+      }
+      if (p === '/api/ops/ack' && req.method === 'POST') {
+        const l = liveOf(a.id, String(body0.mid || '')); if (!l.panicAt) return json(res, 400, { error: 'No help call to acknowledge' }); l.panicAck = { by: part === 'hq' ? 'HQ' : me.label, who: me.name, at: Date.now() };
+        evt(a.id, { type: 'panic_ack', mid: body0.mid, by: l.panicAck.by, who: me.name }); staffLog(ses, 'ops.panic_ack', a.id, String(body0.mid || ''), a.station); return json(res, 200, { ok: true });
+      }
+      if (p.startsWith('/api/ops/clip/') && req.method === 'GET') {
+        const id = safeSeg(p.slice(14)), c = opsMem(a.id).clips.find(x => x.id === id); if (!c) return json(res, 404, { error: 'No such clip' });
+        let plain; try { plain = decBuf(a.id, fs.readFileSync(path.join(BLOB_DIR, 'ops', safeSeg(a.id), id + '.enc'))); } catch (e) { return json(res, 404, { error: 'Clip file missing or damaged' }); }
+        const range = req.headers.range && /bytes=(\d*)-(\d*)/.exec(req.headers.range), hdr = { 'Content-Type': c.mime, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store' };
+        if (u.searchParams.get('dl')) hdr['Content-Disposition'] = 'attachment; filename="' + id + '"';
+        if (range) { const a0 = range[1] === '' ? Math.max(0, plain.length - parseInt(range[2], 10)) : parseInt(range[1], 10), b0 = range[1] === '' || range[2] === '' ? plain.length - 1 : Math.min(parseInt(range[2], 10), plain.length - 1); if (a0 > b0 || a0 >= plain.length) { res.writeHead(416, { 'Content-Range': 'bytes */' + plain.length }); return res.end(); } res.writeHead(206, { ...hdr, 'Content-Range': `bytes ${a0}-${b0}/${plain.length}`, 'Content-Length': b0 - a0 + 1 }); return res.end(plain.subarray(a0, b0 + 1)); }
+        res.writeHead(200, { ...hdr, 'Content-Length': plain.length }); return res.end(plain);
+      }
+      if (p === '/api/ops/replay' && req.method === 'GET') {
+        if (part !== 'hq' && part !== 'host' && part !== 'guest') return json(res, 403, { error: 'Replay is for HQ and the control rooms on this assignment' });
+        const r = opsReadAll(a.id); staffLog(ses, 'ops.replay', a.id, a.name, a.station);
+        return json(res, 200, { assignment: { id: a.id, name: a.name, station: a.station, stationName: a.station ? stName(a.station) : null, initiator: a.createdBy, createdAt: a.createdAt, status: a.status }, members: Object.values(a.members || {}).map(m => ({ id: m.id, name: m.name, role: m.role || '' })), records: r.records, damaged: r.damaged, encrypted: true });
+      }
+      if (p === '/api/ops/rtc/watch' && req.method === 'POST') {
+        if (!writable) return json(res, 409, { error: 'This assignment is resolved' });
+        const l = liveOf(a.id, String(body0.mid || '')); if (!l.video || Date.now() - (l.videoAt || 0) > 30000) return json(res, 409, { error: 'This officer is not broadcasting video right now' });
+        if ([...opsRtc.values()].filter(v => v.mid === String(body0.mid) && v.aid === a.id && v.exp > Date.now()).length >= 4) return json(res, 429, { error: 'This feed already has 4 viewers' });
+        const vid = 'v' + crypto.randomBytes(6).toString('hex'); opsRtc.set(vid, { aid: a.id, mid: String(body0.mid), viewer: whoOf(ses), exp: Date.now() + 5 * 60 * 1000, created: Date.now() }); staffLog(ses, 'ops.watch', a.id, String(body0.mid), a.station); return json(res, 200, { ok: true, vid });
+      }
+      if (p === '/api/ops/rtc/offer' && req.method === 'GET') { const v = opsRtc.get(String(u.searchParams.get('vid') || '')); if (!v || v.viewer !== whoOf(ses)) return json(res, 404, { error: 'No such viewing session' }); return json(res, 200, { offer: v.offer || null }); }
+      if (p === '/api/ops/rtc/answer' && req.method === 'POST') { const v = opsRtc.get(String(body0.vid || '')); if (!v || v.viewer !== whoOf(ses)) return json(res, 404, { error: 'No such viewing session' }); if (typeof body0.sdp !== 'string' || body0.sdp.length > 60000) return json(res, 400, { error: 'Bad answer' }); v.answer = body0.sdp; v.exp = Date.now() + 8 * 3600 * 1000; return json(res, 200, { ok: true }); }
+      if (p === '/api/ops/rtc/close' && req.method === 'POST') { const v = opsRtc.get(String(body0.vid || '')); if (v && v.viewer === whoOf(ses)) v.closed = true; return json(res, 200, { ok: true }); }
+      return json(res, 404, { error: 'Unknown special-assignment request' });
     }
     // ═══ Fire and Ambulance HQ ═══
     // Each agency has its own national HQ. Control rooms (LCRs) still receive every alert and forward it to the nearest fire or

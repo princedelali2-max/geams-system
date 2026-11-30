@@ -1506,6 +1506,10 @@ option { background: var(--bg-deep); }
         <span class="nav-label">Tactical Ops</span>
         <span class="nav-badge orange" id="nav-badge-tactical" style="display:none">0</span>
       </div>
+      <div class="nav-item ripple-host" data-page="specialops" onclick="GeamsApp.navigate('specialops')">
+        <span class="nav-icon">🛡</span>
+        <span class="nav-label">Special Ops</span>
+      </div>
       <div class="nav-item ripple-host" data-page="replay" onclick="GeamsApp.navigate('replay')">
         <span class="nav-icon">🎬</span>
         <span class="nav-label">Incident Replay</span>
@@ -1686,6 +1690,9 @@ option { background: var(--bg-deep); }
 
     <!-- ══ TACTICAL OPS PAGE ══ -->
     <div class="page-view" id="page-tactical"></div>
+
+    <!-- ══ SPECIAL ASSIGNMENTS PAGE ══ -->
+    <div class="page-view" id="page-specialops"></div>
 
     <!-- ══ SYSTEM HEALTH PAGE ══ -->
     <div class="page-view" id="page-replay"></div>
@@ -2990,7 +2997,7 @@ const GeamsApp = (() => {
     overview:  'OVERVIEW',   incidents: 'INCIDENTS',
     stations:  'STATIONS',   analytics: 'ANALYTICS',
     broadcast: 'BROADCAST',  security:  'SECURITY',
-    officers:  'OFFICERS',   tactical:  'TACTICAL OPS',
+    officers:  'OFFICERS',   tactical:  'TACTICAL OPS',  specialops: 'SPECIAL OPS',
     syshealth: 'SYSTEM HEALTH',  replay: 'INCIDENT REPLAY',
   };
 
@@ -3004,6 +3011,7 @@ const GeamsApp = (() => {
       case 'security':  GeamsSecurity.render();   break;
       case 'officers':  GeamsOfficers.render(); HqCrewApprovals.draw(); HqCrewApprovals.poll(); HqSmsInbox.draw(); HqSmsInbox.poll(); break;
       case 'tactical':  GeamsTactical.render();   break;
+      case 'specialops': { const r = document.getElementById('page-specialops'); if (window.GeamsOps) GeamsOps.mount(r, { role: 'hq' }); else r.textContent = 'Special assignments panel did not load.'; } break;
       case 'syshealth': GeamsSysHealth.render();  break;
       case 'replay':    GeamsReplayPage.render(); break;
     }
@@ -3668,7 +3676,7 @@ ${want.files ? `<h2>Attached files (${(B.media||[]).length})</h2><table><tr><th>
   function boot() {
     setTimeout(() => {
       startClock();
-      navigate(typeof HqAuth !== 'undefined' && !HqAuth.can('overview') ? (['incidents','analytics','stations','officers','broadcast','tactical','replay','security','syshealth'].find(p => HqAuth.can(p)) || 'overview') : 'overview');   // first screen this role has
+      navigate(typeof HqAuth !== 'undefined' && !HqAuth.can('overview') ? (['incidents','analytics','stations','officers','broadcast','tactical','specialops','replay','security','syshealth'].find(p => HqAuth.can(p)) || 'overview') : 'overview');   // first screen this role has
       // Real incident feed replaces the demo simulation entirely once
       // synced — same principle as Station's incidents/officers and
       // Civilian's live-location fixes. Falls back to the demo feed if

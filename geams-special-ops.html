@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<title>GEAMS Special Assignment</title>
+<style>
+:root{--bg:#0b1220;--panel:#111b2e;--line:#22304d;--tx:#e6edf7;--mut:#8da2c0;--ac:#2563eb;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif}
+.wrap{max-width:520px;margin:0 auto;padding:14px 14px 40px}
+h1{font-size:1.15rem;margin:0}h2{font-size:1rem;margin:0 0 8px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}
+.note{color:var(--mut);font-size:.8rem}.err{color:#fca5a5;min-height:1.3em;font-size:.85rem}
+input,button,select{font:inherit;color:var(--tx);background:#0d1628;border:1px solid var(--line);border-radius:10px;padding:12px;width:100%}
+input{letter-spacing:.08em;text-transform:uppercase;font-size:1.2rem;text-align:center}
+#note{text-transform:none;letter-spacing:0;font-size:1rem;text-align:left}
+button{cursor:pointer;width:auto}button.p{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:600}button:disabled{opacity:.5}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row>*{flex:1 1 auto}
+.hide{display:none!important}
+.stg{display:grid;grid-template-columns:1fr 1fr;gap:8px}.stg button{padding:14px 8px;font-weight:600}.stg button.on{background:var(--ac);border-color:var(--ac);color:#fff}
+.stg button.sup.on{background:#b45309;border-color:#f59e0b}
+#help{width:100%;padding:22px;font-size:1.15rem;font-weight:700;background:#7f1d1d;border:2px solid var(--bad);color:#fff;position:relative;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+#help .fill{position:absolute;left:0;top:0;bottom:0;width:0;background:#dc2626;transition:width 1.5s linear}#help.hold .fill{width:100%}#help span{position:relative}
+.pill:empty{display:none}.pill{display:inline-block;border-radius:99px;padding:2px 10px;font-size:.78rem;border:1px solid var(--line)}
+.pill.ok{background:#14532d;border-color:var(--ok)}.pill.bad{background:#7f1d1d;border-color:var(--bad)}.pill.warn{background:#78350f;border-color:var(--warn)}
+video{width:100%;border-radius:10px;background:#000;max-height:34vh}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:.88rem}.kv b{color:var(--mut);font-weight:500}
+.chat{height:200px;overflow:auto;background:#0d1628;border:1px solid var(--line);border-radius:10px;padding:8px;margin:8px 0}.chat .m{margin:0 0 6px}.chat .m b{color:#93c5fd}.chat .m.me b{color:#86efac}
+.banner{background:#422006;border:1px solid var(--warn);border-radius:12px;padding:12px;margin:12px 0}
+.mk{font-size:.88rem;border-bottom:1px solid var(--line);padding:4px 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="login" class="card">
+    <h1>🛡 Special assignment</h1>
+    <p class="note">Enter the code HQ gave you. While this page is open and signed in, HQ and the control room named on your assignment can see your position, your status and your help call, and any photos, clips or live video you choose to send. Nobody else can.</p>
+    <label class="note" for="code">Your code</label>
+    <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX" maxlength="12">
+    <div class="err" id="lerr" role="alert"></div>
+    <button class="p" id="lgo" style="width:100%">Join assignment</button>
+  </div>
+
+  <div id="app" class="hide">
+    <div class="card">
+      <div class="row" style="justify-content:space-between"><div><h1 id="aname"></h1><div class="note" id="who"></div></div><button id="out" style="flex:0 0 auto">Leave</button></div>
+      <p class="note" id="anote"></p>
+      <div id="conn" class="row" style="margin-top:6px"><span class="pill" id="p-gps">Position: waiting</span><span class="pill" id="p-net">Control room: not yet</span><span class="pill" id="p-bat"></span></div>
+    </div>
+
+    <div id="resolved" class="banner hide"><b>✔ This assignment has been resolved.</b><div class="note" id="resolvedtx">Sharing is paused. If it is reopened, this page resumes by itself.</div></div>
+
+    <div class="card">
+      <button id="help" type="button"><i class="fill"></i><span>🆘 HOLD 2 SECONDS FOR HELP</span></button>
+      <div id="helpst" class="note" style="margin-top:8px"></div>
+      <button id="helpx" class="hide" style="width:100%;margin-top:8px">I am safe: cancel help call</button>
+    </div>
+
+    <div class="card">
+      <h2>My status</h2>
+      <div class="stg" id="stg"></div>
+      <label class="note" for="note" style="display:block;margin-top:10px">Short message for the control room (optional)</label>
+      <div class="row"><input id="note" maxlength="140" placeholder="e.g. Suspect vehicle seen on Ring Road"><button id="notego" style="flex:0 0 auto">Send</button></div>
+    </div>
+
+    <div class="card">
+      <h2>Chat with the team</h2>
+      <div class="chat" id="chat" aria-live="polite"></div>
+      <div class="row"><input id="chatin" maxlength="500" placeholder="Message HQ, the control room and the team" style="text-transform:none;letter-spacing:0;font-size:1rem;text-align:left"><button id="chatgo" style="flex:0 0 auto">Send</button></div>
+      <div class="err" id="chaterr"></div>
+    </div>
+
+    <div class="card">
+      <h2>Marks on the map</h2>
+      <p class="note">Marks added by HQ, the control room or colleagues appear here. Mark your own position with a short label.</p>
+      <div class="row"><input id="mklabel" maxlength="80" placeholder="Label, e.g. Roadblock here" style="text-transform:none;letter-spacing:0;font-size:1rem;text-align:left"><button id="mkgo" style="flex:0 0 auto">📍 Mark my position</button></div>
+      <div id="mks"></div><div class="err" id="mkerr"></div>
+    </div>
+
+    <div class="card">
+      <h2>Live camera</h2>
+      <p class="note">Streams straight from this phone to HQ and the control room. It uses a lot of mobile data and needs a good signal. Nothing is recorded by the server.</p>
+      <div class="row"><select id="cam" aria-label="Camera"><option value="environment">Back camera</option><option value="user">Front camera</option></select><label class="note" style="flex:0 0 auto"><input id="mic" type="checkbox" style="width:auto;display:inline"> with sound</label></div>
+      <video id="pv" class="hide" playsinline muted autoplay></video>
+      <div class="row" style="margin-top:8px"><button id="golive" class="p">📹 Go live</button><button id="stoplive" class="hide">Stop live camera</button></div>
+      <div class="note" id="livest"></div>
+    </div>
+
+    <div class="card">
+      <h2>Send a photo or video clip</h2>
+      <p class="note">Works on weak signals. The clip is sent with your position and appears at HQ and the control room.</p>
+      <div class="row"><label class="p" style="flex:1;border-radius:10px;text-align:center;padding:12px;background:#0d1628;border:1px solid var(--line);cursor:pointer">📷 Photo<input class="hide" id="ph" type="file" accept="image/*" capture="environment"></label>
+      <label style="flex:1;border-radius:10px;text-align:center;padding:12px;background:#0d1628;border:1px solid var(--line);cursor:pointer">🎥 Video clip<input class="hide" id="vd" type="file" accept="video/*" capture="environment"></label></div>
+      <div class="note" id="upst"></div>
+    </div>
+
+    <p class="note">Your position is shared only while this page stays open. Keep the screen on and do not switch to another app for long: phones pause pages in the background. Indoors or under cover the GPS can be wrong; the accuracy shown to HQ is the phone's own estimate.</p>
+  </div>
+</div>
+<script>
+(function(){
+'use strict';
+const $=id=>document.getElementById(id);
+const STATUSES=[['standby','Standing by'],['en_route','On my way'],['in_position','In position'],['engaged','Engaged'],['need_support','Need support'],['withdrawing','Withdrawing'],['done','Task done']];
+let token='',me=null,status='standby',fix=null,watchId=null,pingT=null,wake=null,helpAt=null,stream=null,pollT=null,peers=new Map(),up=null;
+const sv=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}};const ld=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
+async function api(m,p,b,raw){const h={};if(token)h.Authorization='Bearer '+token;let body;if(raw){body=raw.body;h['Content-Type']=raw.type}else if(b!==undefined){h['Content-Type']='application/json';body=JSON.stringify(b)}
+ const r=await fetch(p,{method:m,headers:h,body});let j=null;try{j=await r.json()}catch(e){}if(r.status===401&&token&&p!=='/api/ops/join'){gone(j&&j.error);throw new Error('signed out')}if(r.status===409&&j&&j.state){onResolved()}if(!r.ok)throw new Error((j&&j.error)||('Error '+r.status));return j}
+function gone(msg){stopAll();token='';sv('geams-ops-token',null);$('app').classList.add('hide');$('login').classList.remove('hide');$('lerr').textContent=msg||'You have been signed out.'}
+let resolved=false,resT=null,chatSeq=0,chatT=null,annT=null;
+function onResolved(){if(resolved)return;resolved=true;$('resolved').classList.remove('hide');stopLive();clearInterval(pingT);pingT=null;clearInterval(chatT);chatT=null;clearInterval(annT);annT=null;
+ resT=setInterval(async()=>{try{const d=await api('GET','/api/ops/me');if(d.assignment.status==='active'){clearInterval(resT);resT=null;resolved=false;$('resolved').classList.add('hide');ping();pingT=setInterval(ping,5000);startSocial()}}catch(e){}},6000)}
+const hav=(a,b,c,d)=>{const R=6371000,t=x=>x*Math.PI/180,x=t(c-a),y=t(d-b),q=Math.sin(x/2)**2+Math.cos(t(a))*Math.cos(t(c))*Math.sin(y/2)**2;return 2*R*Math.asin(Math.sqrt(q))};
+const hm=t=>new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+async function pollChat(){try{const r=await api('GET','/api/ops/chat?since='+chatSeq);const box=$('chat');if(r.msgs.length){r.msgs.forEach(m=>{const d=document.createElement('div');d.className='m'+(me&&m.by===me.member.name&&m.label==='Officer'?' me':'');const b=document.createElement('b');b.textContent=m.by;const sp=document.createElement('span');sp.className='note';sp.textContent=' '+m.label+' · '+hm(m.at);const t=document.createElement('div');t.textContent=m.text;d.append(b,sp,t);box.appendChild(d)});chatSeq=r.seq;box.scrollTop=box.scrollHeight}$('chaterr').textContent=''}catch(e){}}
+async function pollAnn(){try{const r=await api('GET','/api/ops/ann');const box=$('mks');box.innerHTML='';if(!r.anns.length){const d=document.createElement('div');d.className='note';d.textContent='No marks yet.';box.appendChild(d);return}
+ r.anns.slice().reverse().slice(0,20).forEach(n=>{const d=document.createElement('div');d.className='mk';const p=n.pts[0];let dist='';if(fix&&p)dist=' · '+(()=>{const m=hav(fix.lat,fix.lng,p.lat,p.lng);return m<1000?Math.round(m)+' m away':(m/1000).toFixed(1)+' km away'})();d.textContent=({pin:'📍',line:'➖',area:'⬠'}[n.kind]||'')+' '+(n.label||'(no label)')+' · '+n.by+' ('+n.byLabel+') '+hm(n.at)+dist;box.appendChild(d)})}catch(e){}}
+function startSocial(){clearInterval(chatT);clearInterval(annT);pollChat();pollAnn();chatT=setInterval(pollChat,2000);annT=setInterval(pollAnn,4000)}
+function buildStatus(){const g=$('stg');g.innerHTML='';STATUSES.forEach(([k,t])=>{const b=document.createElement('button');b.type='button';b.textContent=t;b.dataset.s=k;if(k==='need_support')b.className='sup';if(k===status)b.classList.add('on');b.onclick=()=>{status=k;buildStatus();ping()};g.appendChild(b)})}
+function pill(id,t,c){const e=$(id);e.textContent=t;e.className='pill'+(c?' '+c:'')}
+function startGps(){
+ if(!navigator.geolocation){pill('p-gps','Position: this phone has no GPS','bad');return}
+ watchId=navigator.geolocation.watchPosition(p=>{fix={lat:p.coords.latitude,lng:p.coords.longitude,acc:p.coords.accuracy,speed:p.coords.speed,heading:p.coords.heading,at:Date.now()};pill('p-gps','Position: ±'+Math.round(fix.acc)+' m',fix.acc>100?'warn':'ok')},
+  e=>{pill('p-gps',e.code===1?'Position: permission refused. Allow location for this page.':'Position: no signal','bad')},{enableHighAccuracy:true,maximumAge:3000,timeout:20000})}
+async function ping(){if(!token)return;const b={status};b.note=$('note').dataset.sent||undefined;
+ if(fix&&Date.now()-fix.at<60000){b.lat=fix.lat;b.lng=fix.lng;b.acc=fix.acc;if(fix.speed!=null&&fix.speed>=0)b.speed=fix.speed;if(fix.heading!=null&&!isNaN(fix.heading))b.heading=fix.heading}
+ try{const bt=await navigator.getBattery?.();if(bt)b.battery=Math.round(bt.level*100)}catch(e){}
+ if(b.battery!=null)pill('p-bat','🔋 '+b.battery+'%',b.battery<20?'warn':'');
+ try{const r=await api('POST','/api/ops/ping',b);pill('p-net','Control room: connected '+new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'}),'ok');showHelp(r.panicAck)}catch(e){if(e.message!=='signed out')pill('p-net','Control room: not reaching ('+e.message+')','bad')}}
+function showHelp(ack){const on=!!helpAt;$('helpx').classList.toggle('hide',!on);$('helpst').textContent=!on?'':(ack?'✅ '+ack.by+' has seen your help call.':'Help call sent. Waiting for HQ or the control room to acknowledge.')}
+function wire(){
+ const hb=$('help');let ht=null;const start=e=>{e.preventDefault();if(helpAt)return;hb.classList.add('hold');ht=setTimeout(async()=>{hb.classList.remove('hold');try{await api('POST','/api/ops/panic',{});helpAt=Date.now();showHelp(null);if(navigator.vibrate)navigator.vibrate(200)}catch(er){$('helpst').textContent='Help call NOT sent: '+er.message+'. Phone the control room.'}},1500)};
+ const stop=()=>{hb.classList.remove('hold');clearTimeout(ht)};['pointerdown'].forEach(ev=>hb.addEventListener(ev,start));['pointerup','pointerleave','pointercancel'].forEach(ev=>hb.addEventListener(ev,stop));
+ $('helpx').onclick=async()=>{try{await api('POST','/api/ops/panic/cancel',{});helpAt=null;showHelp(null)}catch(e){$('helpst').textContent=e.message}};
+ $('notego').onclick=()=>{$('note').dataset.sent=$('note').value;ping();$('note').dataset.sent=''};
+ $('chatgo').onclick=async()=>{const t=$('chatin').value.trim();if(!t)return;$('chatin').value='';try{await api('POST','/api/ops/chat',{text:t});pollChat()}catch(e){$('chatin').value=t;$('chaterr').textContent='Not sent: '+e.message}};$('chatin').addEventListener('keydown',e=>{if(e.key==='Enter')$('chatgo').click()});
+ $('mkgo').onclick=async()=>{if(!fix){$('mkerr').textContent='No GPS position yet';return}$('mkerr').textContent='';try{await api('POST','/api/ops/ann',{op:'add',kind:'pin',pts:[{lat:fix.lat,lng:fix.lng}],label:$('mklabel').value});$('mklabel').value='';pollAnn()}catch(e){$('mkerr').textContent='Not sent: '+e.message}};
+ $('golive').onclick=goLive;$('stoplive').onclick=stopLive;
+ $('ph').onchange=e=>sendClip(e.target.files[0],e.target);$('vd').onchange=e=>sendClip(e.target.files[0],e.target);
+ $('out').onclick=async()=>{try{await api('POST','/api/ops/leave',{})}catch(e){}gone('You left the assignment. Enter your code to rejoin.')}}
+async function sendClip(f,inp){if(!f)return;const st=$('upst');if(f.size>40*1024*1024){st.textContent='That file is over 40 MB. Record a shorter clip.';inp.value='';return}
+ up=f;st.textContent='Sending '+(f.type.startsWith('video')?'video':'photo')+' ('+(f.size/1048576).toFixed(1)+' MB)…';
+ const q=new URLSearchParams();if(fix){q.set('lat',fix.lat);q.set('lng',fix.lng)}const nt=$('note').value.trim();if(nt)q.set('note',nt);
+ try{await api('PUT','/api/ops/clip?'+q,undefined,{body:f,type:f.type||'image/jpeg'});st.textContent='✅ Sent '+new Date().toLocaleTimeString();up=null}catch(e){st.innerHTML='';const s=document.createElement('span');s.textContent='NOT sent: '+e.message+'. ';const b=document.createElement('button');b.textContent='Try again';b.onclick=()=>sendClip(f,inp);st.appendChild(s);st.appendChild(b)}inp.value=''}
+/* live video: the phone makes one connection per watcher; the server only passes the connection details between the two */
+async function goLive(){
+ if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||!window.RTCPeerConnection){$('livest').textContent='This phone or browser cannot stream live video. Use photo or clip instead.';return}
+ try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:$('cam').value},width:{ideal:640},height:{ideal:480},frameRate:{ideal:15,max:24}},audio:$('mic').checked})}catch(e){$('livest').textContent='Camera not available: '+(e.name==='NotAllowedError'?'permission refused. Allow camera for this page.':e.message);return}
+ const v=$('pv');v.srcObject=stream;v.classList.remove('hide');$('golive').classList.add('hide');$('stoplive').classList.remove('hide');
+ try{await api('POST','/api/ops/live',{on:true})}catch(e){$('livest').textContent='Could not tell the control room: '+e.message;stopLive();return}
+ $('livest').textContent='Live. Waiting for HQ or the control room to open the feed…';pollT=setInterval(poll,1500)}
+async function stopLive(){clearInterval(pollT);pollT=null;peers.forEach(p=>{try{p.pc.close()}catch(e){}});peers.clear();if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('pv').classList.add('hide');$('pv').srcObject=null;$('golive').classList.remove('hide');$('stoplive').classList.add('hide');$('livest').textContent='';if(token)try{await api('POST','/api/ops/live',{on:false})}catch(e){}}
+async function poll(){if(!stream)return;let r;try{r=await api('GET','/api/ops/rtc/poll')}catch(e){return}
+ for(const w of r.watch||[])offerTo(w.vid);
+ for(const a of r.answers||[]){const p=peers.get(a.vid);if(p&&p.pc.signalingState==='have-local-offer')p.pc.setRemoteDescription({type:'answer',sdp:a.sdp}).catch(()=>{})}
+ for(const c of r.closed||[]){const p=peers.get(c);if(p){try{p.pc.close()}catch(e){}peers.delete(c)}}
+ const n=[...peers.values()].filter(p=>p.pc.connectionState==='connected').length;if(stream)$('livest').textContent=n?'🔴 Live: '+n+' viewer'+(n>1?'s':'')+' watching':'Live. Waiting for HQ or the control room to open the feed…'}
+async function offerTo(vid){
+ try{const ice=(await api('GET','/api/ops/ice')).iceServers;const pc=new RTCPeerConnection({iceServers:ice});peers.set(vid,{pc});stream.getTracks().forEach(t=>pc.addTrack(t,stream));
+  pc.onconnectionstatechange=()=>{if(['failed','closed','disconnected'].includes(pc.connectionState)){setTimeout(()=>{if(['failed','closed'].includes(pc.connectionState)){try{pc.close()}catch(e){}peers.delete(vid)}},4000)}};
+  await pc.setLocalDescription(await pc.createOffer());
+  await new Promise(res=>{if(pc.iceGatheringState==='complete')return res();const t=setTimeout(res,3500);pc.onicegatheringstatechange=()=>{if(pc.iceGatheringState==='complete'){clearTimeout(t);res()}}});
+  await api('POST','/api/ops/rtc/offer',{vid,sdp:pc.localDescription.sdp})}catch(e){peers.delete(vid)}}
+function stopAll(){clearInterval(chatT);clearInterval(annT);clearInterval(resT);resolved=false;chatSeq=0;$('chat').innerHTML='';$('resolved').classList.add('hide');if(watchId!=null)navigator.geolocation.clearWatch(watchId);watchId=null;clearInterval(pingT);pingT=null;stopLive();try{wake&&wake.release()}catch(e){}wake=null}
+async function enter(d){me=d;$('login').classList.add('hide');$('app').classList.remove('hide');$('aname').textContent=d.assignment.name;$('who').textContent=d.member.name+(d.member.role?' · '+d.member.role:'');$('anote').textContent=d.assignment.notes||'';
+ if(d.status)status=d.status;helpAt=d.panicAt||null;buildStatus();showHelp(d.panicAck);startGps();if(d.assignment.status!=='active'){onResolved()}else{ping();pingT=setInterval(ping,5000);startSocial()}try{wake=await navigator.wakeLock?.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',async()=>{if(document.visibilityState==='visible'&&token){try{wake=await navigator.wakeLock?.request('screen')}catch(e){}ping()}});
+$('lgo').onclick=async()=>{$('lerr').textContent='';const code=$('code').value.trim();if(code.length<6){$('lerr').textContent='Enter the whole code';return}
+ try{const r=await api('POST','/api/ops/join',{code});token=r.token;sv('geams-ops-token',token);wire();await enter({assignment:r.assignment,member:r.member})}catch(e){$('lerr').textContent=e.message}};
+$('code').addEventListener('keydown',e=>{if(e.key==='Enter')$('lgo').click()});
+(async()=>{const t=ld('geams-ops-token');if(!t)return;token=t;try{const d=await api('GET','/api/ops/me');wire();await enter(d)}catch(e){token=''}})();
+})();
+</script>
+</body>
+</html>

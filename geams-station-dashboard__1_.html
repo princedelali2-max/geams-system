@@ -1161,6 +1161,7 @@ body.dfs-active { overflow:hidden; }
       <div class="nav-item" data-page="incidents" onclick="StationApp.navigate('incidents')"><span class="nav-icon">🚨</span><span class="nav-label">Incidents</span><span class="nav-badge red" id="nav-badge-incidents">0</span></div>
       <div class="nav-item" data-page="dispatch"  onclick="StationApp.navigate('dispatch')"><span class="nav-icon">🚓</span><span class="nav-label">Dispatch</span><span class="nav-badge orange" id="nav-badge-dispatch">0</span></div>
       <div class="nav-item" data-page="comms"     onclick="StationApp.navigate('comms')"><span class="nav-icon">💬</span><span class="nav-label">Communications</span></div>
+      <div class="nav-item" data-page="specialops" onclick="StationApp.navigate('specialops')"><span class="nav-icon">🛡</span><span class="nav-label">Special Ops</span></div>
 
       <div class="sidebar-section-label">Management</div>
       <div class="nav-item" data-page="officers"  onclick="StationApp.navigate('officers')"><span class="nav-icon">👮</span><span class="nav-label">Officers</span></div>
@@ -1315,6 +1316,7 @@ body.dfs-active { overflow:hidden; }
     <div class="page-view" id="page-incidents"></div>
     <div class="page-view" id="page-dispatch"></div>
     <div class="page-view" id="page-comms"></div>
+    <div class="page-view" id="page-specialops"></div>
     <div class="page-view" id="page-officers"></div>
     <div class="page-view" id="page-evidence"></div>
     <div class="page-view" id="page-backup"></div>
@@ -3406,6 +3408,7 @@ const StationApp = (() => {
     incidents:  'INCIDENTS',
     dispatch:   'DISPATCH',
     comms:      'COMMUNICATIONS',
+    specialops: 'SPECIAL OPS',
     officers:   'OFFICERS',
     evidence:   'EVIDENCE',
     replay:     'INCIDENT REPLAY',
@@ -3420,6 +3423,7 @@ const StationApp = (() => {
       case 'incidents':  StationIncidents.render();  break;
       case 'dispatch':   StationDispatch.render();   break;
       case 'comms':      StationComms.render();      break;
+      case 'specialops': { const r = document.getElementById('page-specialops'); if (window.GeamsOps) GeamsOps.mount(r, { role: 'lcr' }); else r.textContent = 'Special assignments panel did not load.'; } break;
       case 'officers':   StationOfficers.render(); CrewApprovals.draw(); CrewApprovals.poll(); CrewApprovals.loadCrews(); break;
       case 'evidence':   StationEvidence.render(); StationEvidence.loadSeals(); break;
       case 'backup':     StationBackup.render();     break;
