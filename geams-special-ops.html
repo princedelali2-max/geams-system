@@ -113,10 +113,10 @@ video{width:100%;border-radius:10px;background:#000;max-height:26vh}
 'use strict';
 const $=id=>document.getElementById(id);
 const STATUSES=[['standby','Standing by'],['en_route','On my way'],['in_position','In position'],['engaged','Engaged'],['need_support','Need support'],['withdrawing','Withdrawing'],['done','Task done']];
-let token='',me=null,status='standby',fix=null,watchId=null,gpsT=null,pingT=null,wake=null,helpAt=null,stream=null,pollT=null,peers=new Map(),up=null,skew=0,tabNow='status',unread=0,sentFix=null;
+let token='',me=null,status='standby',fix=null,watchId=null,gpsT=null,pingT=null,wake=null,helpAt=null,stream=null,pollT=null,peers=new Map(),up=null,skew=0,tabNow='status',unread=0,sentFix=null,gpsState='nofix',lastErr='';
 const sv=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}};const ld=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
 async function api(m,p,b,raw){const h={};if(token)h.Authorization='Bearer '+token;let body;if(raw){body=raw.body;h['Content-Type']=raw.type}else if(b!==undefined){h['Content-Type']='application/json';body=JSON.stringify(b)}
- const r=await fetch(p,{method:m,headers:h,body});let j=null;try{j=await r.json()}catch(e){}if(r.status===401&&token&&p!=='/api/ops/join'){gone(j&&j.error);throw new Error('signed out')}if(r.status===409&&j&&j.state){onResolved()}if(!r.ok)throw new Error((j&&j.error)||('Error '+r.status));return j}
+ const r=await fetch(p,{method:m,headers:h,body});let j=null;try{j=await r.json()}catch(e){}if(r.status===401&&token&&p!=='/api/ops/join'){gone(j&&j.error);throw new Error('signed out')}if(r.status===409&&j&&j.state){onResolved()}if(!r.ok)throw new Error((j&&j.error)||(r.status===413?'File too large for the server':r.status===502||r.status===504?'Server not reachable':'Error '+r.status));return j}
 function gone(msg){stopAll();token='';sv('geams-ops-token',null);$('app').classList.add('hide');$('login').classList.remove('hide');$('lerr').textContent=msg||'You have been signed out.'}
 let resolved=false,resT=null,chatSeq=0,chatT=null,annT=null;
 function onResolved(){if(resolved)return;resolved=true;rec.q.length=0;$('resolved').classList.remove('hide');stopLive();clearInterval(pingT);pingT=null;clearInterval(chatT);chatT=null;clearInterval(annT);annT=null;
@@ -129,15 +129,16 @@ async function pollAnn(){try{const r=await api('GET','/api/ops/ann');const box=$
 function startSocial(){clearInterval(chatT);clearInterval(annT);pollChat();pollAnn();chatT=setInterval(pollChat,2000);annT=setInterval(pollAnn,4000)}
 function buildStatus(){const g=$('stg');g.innerHTML='';STATUSES.forEach(([k,t])=>{const b=document.createElement('button');b.type='button';b.textContent=t;b.dataset.s=k;if(k==='need_support')b.className='sup';if(k===status)b.classList.add('on');b.onclick=()=>{status=k;buildStatus();ping()};g.appendChild(b)})}
 function pill(id,t,c){const e=$(id);e.textContent=t;e.className='pill'+(c?' '+c:'')}
-function setFix(p){fix={lat:p.coords.latitude,lng:p.coords.longitude,acc:p.coords.accuracy,speed:p.coords.speed,heading:p.coords.heading,at:Date.now()};pill('p-gps','Position: ±'+Math.round(fix.acc)+' m',fix.acc>100?'warn':'ok')}
+function setFix(p){gpsState='ok';fix={lat:p.coords.latitude,lng:p.coords.longitude,acc:p.coords.accuracy,speed:p.coords.speed,heading:p.coords.heading,at:Date.now()};pill('p-gps','Position: ±'+Math.round(fix.acc)+' m',fix.acc>100?'warn':'ok')}
 function startGps(){
- if(!navigator.geolocation){pill('p-gps','Position: this phone has no GPS','bad');return}
- if(window.isSecureContext===false)pill('p-gps','Position blocked: open this page with https://','bad');
- const err=e=>{pill('p-gps',e.code===1?(window.isSecureContext===false?'Position blocked: open this page with https://':'Position: permission refused. Allow location for this page.'):'Position: no signal yet','bad')};
+ if(!navigator.geolocation){gpsState='unsupported';pill('p-gps','Position: this phone has no GPS','bad');return}
+ if(window.isSecureContext===false){gpsState='insecure';pill('p-gps','Position blocked: open this page with https://','bad')}
+ const err=e=>{gpsState=e.code===1?(window.isSecureContext===false?'insecure':'denied'):'nofix';pill('p-gps',e.code===1?(window.isSecureContext===false?'Position blocked: open this page with https://':'Position: permission refused. Allow location for this page.'):'Position: no signal yet','bad')};
  watchId=navigator.geolocation.watchPosition(setFix,err,{enableHighAccuracy:true,maximumAge:3000,timeout:20000});
  /* a phone only reports a watch fix when it MOVES, so a phone standing still would go silent: ask again whenever the last fix is older than 8 s */
  clearInterval(gpsT);gpsT=setInterval(()=>{if(!fix||Date.now()-fix.at>8000)navigator.geolocation.getCurrentPosition(setFix,()=>{},{enableHighAccuracy:true,maximumAge:0,timeout:12000})},6000)}
 async function ping(){if(!token)return;const b={status};b.note=$('note').dataset.sent||undefined;
+ b.g=gpsState;b.live=!!stream;b.lerr=lastErr;
  if(fix){b.age=Date.now()-fix.at;b.lat=fix.lat;b.lng=fix.lng;b.acc=fix.acc;sentFix=fix;if(fix.speed!=null&&fix.speed>=0)b.speed=fix.speed;if(fix.heading!=null&&!isNaN(fix.heading))b.heading=fix.heading}
  try{const bt=await navigator.getBattery?.();if(bt)b.battery=Math.round(bt.level*100)}catch(e){}
  if(b.battery!=null)pill('p-bat','🔋 '+b.battery+'%',b.battery<20?'warn':'');
@@ -156,10 +157,18 @@ function wire(){
  $('golive').onclick=goLive;$('stoplive').onclick=stopLive;
  $('ph').onchange=e=>sendClip(e.target.files[0],e.target);$('vd').onchange=e=>sendClip(e.target.files[0],e.target);
  $('out').onclick=async()=>{try{await api('POST','/api/ops/leave',{})}catch(e){}gone('You left the assignment. Enter your code to rejoin.')}}
-async function sendClip(f,inp){if(!f)return;const st=$('upst');if(f.size>40*1024*1024){st.textContent='That file is over 40 MB. Record a shorter clip.';inp.value='';return}
- up=f;st.textContent='Sending '+(f.type.startsWith('video')?'video':'photo')+' ('+(f.size/1048576).toFixed(1)+' MB)…';
+/* a photo is shrunk to at most 2048 px and sent as JPEG (also turns an iPhone HEIC photo into something every screen can show); a video is sent as it is, with its type worked out from the file name if the phone gives none */
+async function prepClip(f){let type=f.type||'';const nm=(f.name||'').toLowerCase();
+ if(!type){type=/\.(mp4|m4v)$/.test(nm)?'video/mp4':/\.mov$/.test(nm)?'video/quicktime':/\.3gp$/.test(nm)?'video/3gpp':/\.webm$/.test(nm)?'video/webm':/\.png$/.test(nm)?'image/png':/\.(heic|heif)$/.test(nm)?'image/heic':'image/jpeg'}
+ if(type.startsWith('image/')){const odd=!/^image\/(jpeg|png|webp)$/.test(type),big=f.size>1.5*1048576&&type!=='image/png';
+  if(odd||big){try{const bm=await createImageBitmap(f),sc=Math.min(1,2048/Math.max(bm.width,bm.height)),c=document.createElement('canvas');c.width=Math.round(bm.width*sc);c.height=Math.round(bm.height*sc);c.getContext('2d').drawImage(bm,0,0,c.width,c.height);const bl=await new Promise(r=>c.toBlob(r,'image/jpeg',.85));if(bl&&bl.size)return{blob:bl,type:'image/jpeg'}}catch(e){}}}
+ return{blob:f,type}}
+async function sendClip(f,inp){if(!f)return;const st=$('upst');if(f.size>200*1024*1024){st.textContent='That file is too large. Record a shorter clip.';inp.value='';return}
+ up=f;st.textContent='Preparing…';let pc;try{pc=await prepClip(f)}catch(e){pc={blob:f,type:f.type||'image/jpeg'}}
+ if(pc.blob.size>40*1024*1024){const m='That file is over 40 MB. Record a shorter clip.';st.textContent=m;lastErr=m;inp.value='';return}
+ st.textContent='Sending '+(pc.type.startsWith('video')?'video':'photo')+' ('+(pc.blob.size/1048576).toFixed(1)+' MB)…';
  const q=new URLSearchParams();if(fix){q.set('lat',fix.lat);q.set('lng',fix.lng)}const nt=$('note').value.trim();if(nt)q.set('note',nt);
- try{await api('PUT','/api/ops/clip?'+q,undefined,{body:f,type:f.type||'image/jpeg'});st.textContent='✅ Sent '+new Date().toLocaleTimeString();up=null}catch(e){st.innerHTML='';const s=document.createElement('span');s.textContent='NOT sent: '+e.message+'. ';const b=document.createElement('button');b.textContent='Try again';b.onclick=()=>sendClip(f,inp);st.appendChild(s);st.appendChild(b)}inp.value=''}
+ try{await api('PUT','/api/ops/clip?'+q,undefined,{body:pc.blob,type:pc.type});st.textContent='✅ Sent '+new Date().toLocaleTimeString();up=null;lastErr=''}catch(e){const m='Upload failed: '+e.message;lastErr=m;st.innerHTML='';const sp=document.createElement('span');sp.textContent='NOT sent: '+e.message+'. ';const b=document.createElement('button');b.textContent='Try again';b.onclick=()=>sendClip(f,inp);st.appendChild(sp);st.appendChild(b)}inp.value=''}
 /* camera recording for replay: the phone records its camera in 10-second parts and sends each part (encrypted by the server) to the assignment record */
 const SEG=10000,rec={on:false,mime:'',timer:null,mr:null,q:[],busy:false,sent:0,lastUp:0,dropped:0,fail:''};
 function recMime(){if(!window.MediaRecorder)return'';return['video/webm;codecs=vp8,opus','video/webm;codecs=vp8','video/webm','video/mp4'].find(t=>{try{return MediaRecorder.isTypeSupported(t)}catch(e){return false}})||''}
@@ -171,13 +180,14 @@ function recCycle(){if(!rec.on||!stream)return;let mr;try{mr=new MediaRecorder(s
  try{mr.start()}catch(e){rec.on=false;rec.fail='Recording could not start: '+e.message;recShow();return}rec.mr=mr;rec.timer=setTimeout(()=>{try{if(mr.state==='recording')mr.stop()}catch(e){}},SEG)}
 function stopRec(){rec.on=false;clearTimeout(rec.timer);try{if(rec.mr&&rec.mr.state==='recording')rec.mr.stop()}catch(e){}}
 async function recPump(){if(rec.busy)return;rec.busy=true;try{while(rec.q.length&&token&&!resolved){const s0=rec.q[0];const q=new URLSearchParams({live:'1',t0:s0.t0,dur:s0.dur});if(fix){q.set('lat',fix.lat);q.set('lng',fix.lng)}
-  try{await api('PUT','/api/ops/clip?'+q,undefined,{body:s0.blob,type:s0.blob.type});rec.q.shift();rec.sent++;rec.lastUp=Date.now();rec.fail=''}catch(e){if(e.message==='signed out'||resolved){rec.q.length=0}else{rec.fail='Sending paused: '+e.message}break}}}finally{rec.busy=false;recShow()}if(rec.q.length&&token&&!resolved)setTimeout(recPump,5000)}
+  try{await api('PUT','/api/ops/clip?'+q,undefined,{body:s0.blob,type:s0.blob.type});rec.q.shift();rec.sent++;rec.lastUp=Date.now();rec.fail='';if(lastErr.indexOf('Recording')===0)lastErr=''}catch(e){if(e.message==='signed out'||resolved){rec.q.length=0}else{rec.fail='Sending paused: '+e.message;lastErr='Recording upload paused: '+e.message}break}}}finally{rec.busy=false;recShow()}if(rec.q.length&&token&&!resolved)setTimeout(recPump,5000)}
 /* live video: the phone makes one connection per watcher; the server only passes the connection details between the two */
 async function goLive(){
- if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||!window.RTCPeerConnection){$('livest').textContent='This phone or browser cannot stream live video. Use photo or clip instead.';return}
- try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:$('cam').value},width:{ideal:640},height:{ideal:480},frameRate:{ideal:15,max:24}},audio:$('mic').checked})}catch(e){$('livest').textContent='Camera not available: '+(e.name==='NotAllowedError'?'permission refused. Allow camera for this page.':e.message);return}
+ if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||!window.RTCPeerConnection){const m=window.isSecureContext===false?'Live camera is blocked because this page is not secure. Open the link with https:// (a web address starting https). Photo and clip still work.':'This phone or browser cannot stream live video. Use photo or clip instead.';lastErr=m;$('livest').textContent=m;ping();return}
+ try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:$('cam').value},width:{ideal:640},height:{ideal:480},frameRate:{ideal:15,max:24}},audio:$('mic').checked})}catch(e){const m='Camera not available: '+(e.name==='NotAllowedError'?'permission refused. Allow camera for this page.':e.name==='NotFoundError'?'no camera found on this phone.':e.name==='NotReadableError'?'another app is using the camera. Close it and try again.':e.message);lastErr=m;$('livest').textContent=m;ping();return}
  const v=$('pv');v.srcObject=stream;v.classList.remove('hide');$('golive').classList.add('hide');$('stoplive').classList.remove('hide');
- try{await api('POST','/api/ops/live',{on:true})}catch(e){$('livest').textContent='Could not tell the control room: '+e.message;stopLive();return}
+ try{await api('POST','/api/ops/live',{on:true});lastErr=''}catch(e){const m='Could not tell the control room: '+e.message;stopLive();$('livest').textContent=m;lastErr=m;return}
+ ping();
  $('livest').textContent='Live. Waiting for HQ or the control room to open the feed…';pollT=setInterval(poll,1500);startRec()}
 async function stopLive(){stopRec();clearInterval(pollT);pollT=null;peers.forEach(p=>{try{p.pc.close()}catch(e){}});peers.clear();if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('pv').classList.add('hide');$('pv').srcObject=null;$('golive').classList.remove('hide');$('stoplive').classList.add('hide');$('livest').textContent='';if(token)try{await api('POST','/api/ops/live',{on:false})}catch(e){}}
 async function poll(){if(!stream)return;let r;try{r=await api('GET','/api/ops/rtc/poll')}catch(e){return}

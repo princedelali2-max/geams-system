@@ -1539,7 +1539,7 @@ const server = http.createServer(async (req, res) => {
       const evt = (aid, e) => opsAppend(aid, Object.assign({ k: 'evt' }, e));
       const codeNew = () => { const b = crypto.randomBytes(8); const c = [...b].map(x => ALPHA[x % ALPHA.length]).join(''); return c.slice(0, 4) + '-' + c.slice(4, 8); };
       const codeHash = (c, kind) => crypto.createHash('sha256').update((kind || 'ops') + '|' + String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '')).digest('hex');
-      const clipOk = (m) => /^(image\/(jpeg|png|webp)|video\/(webm|mp4|quicktime)|audio\/(webm|mp4|mpeg|ogg))(;|$)/i.test(m);
+      const clipOk = (m) => /^(image\/(jpeg|jpg|png|webp|gif|heic|heif)|video\/(webm|mp4|quicktime|3gpp|3gpp2|x-m4v|mpeg)|audio\/(webm|mp4|mpeg|ogg|aac|x-m4a|m4a|3gpp|wav|x-wav))(;|$)/i.test(m);
       const rate = (key, n, ms) => { const now = Date.now(), r = opsRate.get(key) || []; const keep = r.filter(t => now - t < ms); if (keep.length >= n) { opsRate.set(key, keep); return false; } keep.push(now); opsRate.set(key, keep); return true; };
       const recOf = (aid, mid) => { const segs = opsMem(aid).clips.filter(c => c.live && c.mid === mid); return segs.length ? { segments: segs.length, seconds: Math.round(segs.reduce((x, c) => x + (c.dur || 0), 0) / 1000), last: segs[segs.length - 1].at } : null; };
       const pubA = (a, ses) => {
@@ -1554,7 +1554,7 @@ const server = http.createServer(async (req, res) => {
           events: mem.events.slice(-60), chatSeq: mem.chat.length, anns: Object.values(mem.anns),
           members: Object.values(a.members || {}).filter(m => !m.removed).map(m => { const l = liveOf(a.id, m.id), watchers = [...opsRtc.values()].filter(v => v.aid === a.id && v.mid === m.id && v.answer && v.exp > Date.now()).length;
             return { id: m.id, name: m.name, role: m.role || '', joinedAt: m.joinedAt || null, lastSeen: l.at || m.lastSeen || null, posAt: l.posAt || null, rec: recOf(a.id, m.id), online: !!l.at && Date.now() - l.at < 20000, status: l.status, note: l.note || '', lat: l.lat == null ? null : l.lat, lng: l.lng == null ? null : l.lng, acc: l.acc == null ? null : l.acc, speed: l.speed == null ? null : l.speed, heading: l.heading == null ? null : l.heading, battery: l.battery == null ? null : l.battery,
-              video: !!l.video && Date.now() - (l.videoAt || 0) < 30000, watchers, panicAt: l.panicAt || null, panicAck: l.panicAck || null, trail: (l.trail || []).slice(-60) }; }),
+              video: !!l.video && Date.now() - (l.videoAt || 0) < 30000, gps: l.gps || null, lerr: l.lerr || '', watchers, panicAt: l.panicAt || null, panicAck: l.panicAck || null, trail: (l.trail || []).slice(-60) }; }),
           clips: mem.clips.filter(c => !c.live).slice(-30).reverse() };
       };
       const chatOut = (a, since) => { const c = opsMem(a.id).chat; return { seq: c.length, msgs: c.slice(Math.max(0, since)).slice(0, 200) }; };
@@ -1612,6 +1612,9 @@ const server = http.createServer(async (req, res) => {
             const age = num(b.age, 0, 6 * 3600000) || 0, fresh = age < 20000; l.lat = lat; l.lng = lng; l.acc = num(b.acc, 0, 100000); l.speed = num(b.speed, 0, 400); l.heading = num(b.heading, 0, 360); l.posAt = now - age;
             if (fresh) { l.trail = (l.trail || []).slice(-299); l.trail.push({ lat, lng, at: now }); } }
           const bat = num(b.battery, 0, 100); if (bat != null) l.battery = Math.round(bat);
+          if (typeof b.g === 'string') l.gps = ['ok', 'denied', 'insecure', 'nofix', 'unsupported'].includes(b.g) ? b.g : null;     // why the phone has no position, as the phone itself reports it
+          if (typeof b.lerr === 'string') l.lerr = clean(b.lerr, 120);
+          if (typeof b.live === 'boolean') { if (b.live && !l.video) evt(a.id, { type: 'video_on', mid: m.id, name: m.name }); l.video = b.live; if (b.live) l.videoAt = now; }     // the phone says whether its camera is live, so a server restart cannot leave HQ without the Watch button
           l.at = now; l.pingAt = now; l.online = true;
           if (lat != null && lng != null && now - (l.posAt || now) < 20000) opsAppend(a.id, { k: 'pos', m: m.id, lat, lng, acc: l.acc, spd: l.speed, hdg: l.heading, bat: l.battery == null ? null : l.battery, st: l.status });
           return json(res, 200, { ok: true, now, panicAck: l.panicAck || null, watchers: [...opsRtc.values()].filter(v => v.aid === a.id && v.mid === m.id && v.exp > now).length });

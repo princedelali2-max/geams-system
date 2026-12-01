@@ -10,6 +10,6 @@ geams.example.org {
 		X-Content-Type-Options nosniff
 	}
 	request_body {
-		max_size 25MB
+		max_size 45MB
 	}
 }

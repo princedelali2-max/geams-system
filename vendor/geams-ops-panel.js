@@ -139,11 +139,18 @@
           if (S.canCreate) { acts.appendChild(el('button', { text: 'New code', title: 'Make a new code for this officer; the old one stops working', onclick: async () => { try { const r = await api('POST', '/api/ops/assignment', { action: 'resetcode', id: a.id, mid: m.id }); S.newCodes = { name: a.name, codes: r.codes, note: 'This replaces the old code.' }; draw(); } catch (e) { S.err = e.message; drawHead(); } } }));
             acts.appendChild(el('button', { class: 'd', text: 'Remove', onclick: async () => { if (!confirm('Remove ' + m.name + ' from this assignment? Their code stops working at once.')) return; try { await api('POST', '/api/ops/assignment', { action: 'removemember', id: a.id, mid: m.id }); S.sig = ''; load(); } catch (e) { S.err = e.message; drawHead(); } } })); }
         }
-        t.appendChild(el('tr', null, [el('td', null, [el('b', { text: m.name }), el('div', { class: 'on', text: m.role + (m.note ? (m.role ? ' · ' : '') + '“' + m.note + '”' : '') }), m.rec ? el('div', { class: 'on', text: '📹 camera recorded: ' + m.rec.segments + ' parts, ' + Math.floor(m.rec.seconds / 60) + ' min ' + (m.rec.seconds % 60) + ' s' }) : null]),
+        t.appendChild(el('tr', null, [el('td', null, [el('b', { text: m.name }), el('div', { class: 'on', text: m.role + (m.note ? (m.role ? ' · ' : '') + '“' + m.note + '”' : '') }), m.rec ? el('div', { class: 'on', text: '📹 camera recorded: ' + m.rec.segments + ' parts, ' + Math.floor(m.rec.seconds / 60) + ' min ' + (m.rec.seconds % 60) + ' s' }) : null, why(m, a) ? el('div', { style: 'color:#fcd34d;font-size:.78rem', text: why(m, a) }) : null, m.lerr && a.status === 'active' ? el('div', { style: 'color:#fcd34d;font-size:.78rem', text: '⚠ Phone says: ' + m.lerr }) : null]),
           el('td', null, [el('span', { class: 'pill', style: 'border-color:' + col + ';color:' + col, text: m.online ? lab : (m.joinedAt ? 'Offline' : 'Not joined') }), m.panicAt && !m.panicAck ? el('div', { style: 'color:#fca5a5', text: '🆘 help call' }) : (m.panicAt ? el('div', { class: 'on', text: '🆘 acknowledged' }) : null)]),
           el('td', { class: 'on', text: m.lastSeen ? ago(m.lastSeen) : '—' }), el('td', { class: 'on', text: m.lat != null ? m.lat.toFixed(5) + ', ' + m.lng.toFixed(5) + (m.acc != null ? ' (±' + Math.round(m.acc) + ' m)' : '') + (m.posAt ? ' · fix ' + ago(m.posAt) : '') : 'no position' }),
           el('td', { class: 'on', text: m.battery != null ? m.battery + '%' : '—' }), el('td', null, [acts])])); });
       return t;
+    }
+    /* the reason an officer is missing from the map, as the officer's own phone reports it (never guessed) */
+    function why(m, a) {
+      if (a.status !== 'active' || !m.joinedAt) return '';
+      if (m.lat == null) return ({ denied: '⚠ No position: location permission was refused on the phone.', insecure: '⚠ No position: the phone opened the page without https, so the browser blocks GPS.', unsupported: '⚠ No position: this phone or browser has no GPS.' })[m.gps] || (m.online ? '⚠ No position yet: the phone is still waiting for a GPS fix.' : '⚠ No position: the phone is not reporting.');
+      if (!m.online) return '⚠ Phone last reported ' + ago(m.lastSeen) + ' (screen off, page in the background, or no signal). Last known position shown.';
+      return '';
     }
     /* ── map: officers, trails and shared marks ── */
     function drawMap(a) {
