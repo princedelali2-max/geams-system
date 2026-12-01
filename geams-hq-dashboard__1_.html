@@ -4219,7 +4219,7 @@ const GeamsMap = (() => {
       const group = L.layerGroup();
       (cell ? cell.neighbours : []).forEach(n => { const nc = cells[n.id]; if (nc) L.polygon(nc.polygon, { color:'#94a3b8', weight:1, dashArray:'3 5', fill:false, opacity:.6, interactive:false }).addTo(group).bindTooltip('Adjacent: ' + n.name, { sticky:true }); });
       if (cell) L.polygon(cell.polygon, { color:'#38bdf8', weight:2, dashArray:'8 5', fillColor:'#38bdf8', fillOpacity:.06 }).addTo(group)
-        .bindTooltip('<b>' + s.name + '</b><br><small>Jurisdiction boundary' + (cell.neighbours.length ? ' · auto-adjusted with ' + cell.neighbours.map(n => n.name).join(', ') : '') + '</small>', { sticky:true });
+        .bindTooltip('<b>' + s.name + '</b><br><small>Jurisdiction boundary' + (cell.neighbours.length ? ' · auto-adjusted with ' + cell.neighbours.map(n => { const o = GeamsData.stations.find(x => x.id === n.id); return n.name + (o && !o.hqCreated ? ' (built-in sample)' : ''); }).join(', ') : '') + '</small>', { sticky:true });
       group.addTo(satelliteMap); jurLayer = group;
       if (cell) satelliteMap.flyToBounds(L.latLngBounds(cell.polygon).pad(0.15), { maxZoom:16, duration:1.1 });
       else satelliteMap.flyTo([p.lat, p.lon], 15, { duration:1.1 });
@@ -5776,6 +5776,12 @@ const GeamsStations = (() => {
       if (!confirm('No position was given and "' + town + '" could not be looked up (no internet, or no match).\n\nThe only fallback is the centre of ' + region + ' Region, which can be far from ' + town + ' and will draw the jurisdiction in the wrong place.\n\nPress Cancel to enter a position (search a landmark, Ghana Post GPS, or latitude/longitude). Press OK to create it on the region centre anyway and correct it later with the 📍 button.')) return;
       const c = GeamsData.REGION_CENTROIDS[region] || [7.9, -1.0]; lat = c[0]; lng = c[1]; estimated = true; _posSource = 'region-centre';
     } else if (lat < 4 || lat > 11.5 || lng < -3.5 || lng > 1.5) { GeamsApp.showToast('error','Outside Ghana','Check the coordinates'); return; }
+    {   // say so BEFORE saving if this control room's area overlaps another one: GEAMS then splits the overlap along a straight line halfway between the two
+      const R1 = parseInt(document.getElementById('reg-radius').value, 10) || 3000, rad = x => x * Math.PI / 180, near = [];
+      GeamsData.stations.filter(x => !x.disabled).forEach(x => { const la = x.gpsLat != null ? x.gpsLat : x.lat, lo = x.gpsLon != null ? x.gpsLon : x.lng; if (la == null || lo == null) return;
+        const dx = (lo - lng) * 111320 * Math.cos(rad(lat)), dy = (la - lat) * 110540, d = Math.hypot(dx, dy), r2 = x.jurisdictionRadiusM || 3000; if (d < R1 + r2) near.push({ name: x.name, d: Math.round(d), sample: !x.hqCreated, id: x.id }); });
+      if (near.length && !confirm('This control room is close to ' + (near.length === 1 ? 'another one' : near.length + ' others') + ', so their areas overlap:\n\n' + near.map(n => ' • ' + n.name + (n.sample ? ' (built-in SAMPLE station, not a real one)' : '') + ': ' + (n.d < 1000 ? n.d + ' m' : (n.d / 1000).toFixed(1) + ' km') + ' away').join('\n') + '\n\nWhere areas overlap, GEAMS cuts them along a straight line halfway between the two control rooms, so each one keeps only its own side.' + (near.some(n => n.sample) ? '\n\nIf the sample station is not wanted, run the server without GEAMS_SEED_DEFAULT_STATIONS=1 (a real deployment): the built-in samples are then not live and this control room keeps its whole circle.' : '') + '\n\nOK = create it anyway.  Cancel = go back and change the position or the radius.')) return;
+    }
     const btn = document.getElementById('reg-submit'); if (btn) { btn.disabled = true; btn.textContent = 'Creating…'; }
     try {
       const out = await GeamsData.createLcr({ name, town, region, address: document.getElementById('reg-address').value.trim(), lat, lng, radiusM: parseInt(document.getElementById('reg-radius').value, 10), estimated: estimated || _posSource === 'osm-search', source: _posSource, ghanaPost: (document.getElementById('reg-gpgps').value || '').toUpperCase().replace(/\s+/g, '') });

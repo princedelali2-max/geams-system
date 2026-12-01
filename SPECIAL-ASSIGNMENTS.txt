@@ -25,7 +25,13 @@ ENCRYPTION AND REPLAY
   THE BACKUPS. Without it the records can never be read again. A wrong key is reported as damaged records, not hidden.
 - Honest limit: this protects the files on disk and in backups. The running server holds the key, so it does not protect against someone
   who controls the server itself. The assignment's name, officers' names and roles, and who joined are kept in the normal data file (not encrypted).
-- Live video is NOT recorded. Photos and clips are the evidence copy.
+- CAMERA RECORDING (new): when an officer taps Go live with "save a recording for replay" ticked (the default), the phone ALSO records its camera in
+  10-second parts and sends each part to the encrypted record. Replay plays them in step with the map, chat and events. Photos and video clips the
+  officer sends appear in Replay as the time passes them. The recording is made on the phone and sent whether or not anyone is watching live,
+  so it uses extra mobile data (roughly 0.25 to 0.5 GB per hour). If the signal drops the parts wait on the phone (up to 40) and are sent when it
+  returns; parts lost beyond that are counted and shown to the officer. Untick the box to go live without recording.
+  If an officer does not tap Go live, nothing is recorded. The picture in Replay is only as good as what the phone sent.
+  At 1x and 10x Replay plays the video; at 60x and 300x it jumps to the picture for each moment instead of playing smoothly.
 
 OTHER SETTINGS
 - GEAMS_ICE_SERVERS (optional, JSON): STUN/TURN servers for live video. Default is Google's public STUN only.
@@ -36,6 +42,19 @@ HONEST LIMITS
 - Position is shared only while the officer's page is open and the screen on. Phones may pause pages in the background.
 - GPS indoors/under cover can be wrong; HQ sees the phone's own accuracy figure.
 - Live positions are held in memory; after a server restart they reappear within seconds. Everything else is saved (encrypted).
-- Clips: max 40 MB each, 200 per assignment, stored on the server disk. Plan disk space and backups.
+- Clips: max 40 MB each, 200 photos/clips per assignment, stored on the server disk. Camera recording parts are counted separately (up to 4000 per assignment, about 11 hours). Plan disk space and backups.
 - Officer and invite codes are the only login for those people. Hand them over in person or by a trusted channel.
 - Tracking officers needs the Police Service's own approval and legal review.
+
+PAST ASSIGNMENTS AND REOPENING (HQ and control-room screens)
+- Special Ops now has two tabs: ACTIVE and PAST ASSIGNMENTS (with a count). Resolving moves an assignment to Past by itself; reopening moves it back.
+- In Past, each assignment shows who resolved it and when, and has: Open (full map, chat, marks, log, photos), Replay, and Reopen.
+- Reopen records YOUR approval (commanders only). It reopens when the initiator and at least one other commander have both approved. The list shows who has approved so far.
+- A search box finds past assignments by name, initiator or control room. The latest 150 assignments are kept in the list.
+- Officers' phones resume by themselves once it is reopened.
+
+OFFICER PHONE SCREEN
+- One phone screen with four tabs: Status (help, status, message), Chat, Marks, Camera. Nothing needs scrolling. A number on the Chat tab shows unread messages.
+- GPS: the phone asks for a fresh position whenever the last one is over 8 seconds old, because a phone's GPS only reports when it MOVES. HQ sees how old a fix is; a fix over 60 seconds old is drawn faded.
+  Location needs the page to be opened over https (phones refuse GPS on plain http); the page says so if it is blocked.
+- HQ map: "Follow all officers" keeps everyone in view as they move; dragging or zooming the map turns it off.

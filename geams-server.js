@@ -251,7 +251,7 @@ const opsMems = new Map();
 function opsApply(m, r) {
   if (r.k === 'chat') m.chat.push({ seq: m.chat.length + 1, at: r.t, id: r.id, by: r.by, label: r.label, byId: r.byId, text: r.text });
   else if (r.k === 'ann') { if (r.op === 'add') m.anns[r.ann.id] = r.ann; else if (r.op === 'del') delete m.anns[r.id]; }
-  else if (r.k === 'clip') m.clips.push({ id: r.id, mid: r.mid, by: r.by, mime: r.mime, size: r.size, at: r.t, note: r.note, lat: r.lat, lng: r.lng, sha256: r.sha256 });
+  else if (r.k === 'clip') m.clips.push({ id: r.id, mid: r.mid, by: r.by, mime: r.mime, size: r.size, at: r.t, note: r.note, lat: r.lat, lng: r.lng, sha256: r.sha256, live: !!r.live, t0: r.t0 || null, dur: r.dur || null });
   else if (r.k === 'evt') { m.events.push(r); if (m.events.length > 300) m.events.shift(); }
 }
 function opsMem(aid) {
@@ -1541,10 +1541,11 @@ const server = http.createServer(async (req, res) => {
       const codeHash = (c, kind) => crypto.createHash('sha256').update((kind || 'ops') + '|' + String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '')).digest('hex');
       const clipOk = (m) => /^(image\/(jpeg|png|webp)|video\/(webm|mp4|quicktime)|audio\/(webm|mp4|mpeg|ogg))(;|$)/i.test(m);
       const rate = (key, n, ms) => { const now = Date.now(), r = opsRate.get(key) || []; const keep = r.filter(t => now - t < ms); if (keep.length >= n) { opsRate.set(key, keep); return false; } keep.push(now); opsRate.set(key, keep); return true; };
+      const recOf = (aid, mid) => { const segs = opsMem(aid).clips.filter(c => c.live && c.mid === mid); return segs.length ? { segments: segs.length, seconds: Math.round(segs.reduce((x, c) => x + (c.dur || 0), 0) / 1000), last: segs[segs.length - 1].at } : null; };
       const pubA = (a, ses) => {
         const mem = opsMem(a.id), part = ses ? partOf(ses, a) : null, init = ses ? isInit(ses, a) : false;
         return { id: a.id, name: a.name, station: a.station || null, stationName: a.station ? stName(a.station) : null, notes: a.notes || '', status: a.status, createdAt: a.createdAt, initiator: a.createdBy, endedAt: a.resolvedAt || null, resolvedBy: a.resolvedBy || null,
-          you: ses ? { part, initiator: init, commander: ses ? isCmdr(ses, a) : false, id: idOf(ses, a).id } : null,
+          you: ses ? { part, initiator: init, commander: ses ? isCmdr(ses, a) : false, id: idOf(ses, a).id, name: idOf(ses, a).name } : null,
           canResolve: init && a.status === 'active', canInvite: !!ses && (init || (ses.role === 'hq' && ses.hqRole === 'admin')) && a.status === 'active',
           reopen: a.status === 'resolved' ? { approvals: ((a.reopen && a.reopen.approvals) || []).map(x => ({ name: x.name, label: x.label, initiator: !!x.initiator, at: x.at })), needs: 'The initiator (' + a.createdBy + ') and at least one other commander must both approve' } : null,
           guests: Object.entries(a.guests || {}).map(([sid, g]) => ({ sid, name: stName(sid), at: g.at })),
@@ -1552,9 +1553,9 @@ const server = http.createServer(async (req, res) => {
           invites: ses && (init || (ses.role === 'hq' && ses.hqRole === 'admin')) ? Object.values(a.invites || {}).filter(i => !i.used && i.exp > Date.now()).map(i => ({ id: i.id, kind: i.kind, target: i.target ? stName(i.target) : null, name: i.name || '', commander: !!i.commander, exp: i.exp })) : [],
           events: mem.events.slice(-60), chatSeq: mem.chat.length, anns: Object.values(mem.anns),
           members: Object.values(a.members || {}).filter(m => !m.removed).map(m => { const l = liveOf(a.id, m.id), watchers = [...opsRtc.values()].filter(v => v.aid === a.id && v.mid === m.id && v.answer && v.exp > Date.now()).length;
-            return { id: m.id, name: m.name, role: m.role || '', joinedAt: m.joinedAt || null, lastSeen: l.at || m.lastSeen || null, online: !!l.at && Date.now() - l.at < 20000, status: l.status, note: l.note || '', lat: l.lat == null ? null : l.lat, lng: l.lng == null ? null : l.lng, acc: l.acc == null ? null : l.acc, speed: l.speed == null ? null : l.speed, heading: l.heading == null ? null : l.heading, battery: l.battery == null ? null : l.battery,
+            return { id: m.id, name: m.name, role: m.role || '', joinedAt: m.joinedAt || null, lastSeen: l.at || m.lastSeen || null, posAt: l.posAt || null, rec: recOf(a.id, m.id), online: !!l.at && Date.now() - l.at < 20000, status: l.status, note: l.note || '', lat: l.lat == null ? null : l.lat, lng: l.lng == null ? null : l.lng, acc: l.acc == null ? null : l.acc, speed: l.speed == null ? null : l.speed, heading: l.heading == null ? null : l.heading, battery: l.battery == null ? null : l.battery,
               video: !!l.video && Date.now() - (l.videoAt || 0) < 30000, watchers, panicAt: l.panicAt || null, panicAck: l.panicAck || null, trail: (l.trail || []).slice(-60) }; }),
-          clips: mem.clips.slice(-30).reverse() };
+          clips: mem.clips.filter(c => !c.live).slice(-30).reverse() };
       };
       const chatOut = (a, since) => { const c = opsMem(a.id).chat; return { seq: c.length, msgs: c.slice(Math.max(0, since)).slice(0, 200) }; };
       const annClean = (b, who) => {
@@ -1607,11 +1608,13 @@ const server = http.createServer(async (req, res) => {
           const lat = num(b.lat, -90, 90), lng = num(b.lng, -180, 180);
           if (typeof b.status === 'string') { if (!OPS_STATUSES.includes(b.status)) return json(res, 400, { error: 'Unknown status' }); if (b.status !== l.status) { l.status = b.status; evt(a.id, { type: 'status', mid: m.id, name: m.name, status: b.status }); } }
           if (typeof b.note === 'string') l.note = clean(b.note, 140);
-          if (lat != null && lng != null) { l.lat = lat; l.lng = lng; l.acc = num(b.acc, 0, 100000); l.speed = num(b.speed, 0, 400); l.heading = num(b.heading, 0, 360); l.posAt = now; l.trail = (l.trail || []).slice(-299); l.trail.push({ lat, lng, at: now }); }
+          if (lat != null && lng != null) {      // the phone sends its last known position with its age, so a phone that is standing still is still shown (with how old the fix is)
+            const age = num(b.age, 0, 6 * 3600000) || 0, fresh = age < 20000; l.lat = lat; l.lng = lng; l.acc = num(b.acc, 0, 100000); l.speed = num(b.speed, 0, 400); l.heading = num(b.heading, 0, 360); l.posAt = now - age;
+            if (fresh) { l.trail = (l.trail || []).slice(-299); l.trail.push({ lat, lng, at: now }); } }
           const bat = num(b.battery, 0, 100); if (bat != null) l.battery = Math.round(bat);
           l.at = now; l.pingAt = now; l.online = true;
-          if (lat != null && lng != null) opsAppend(a.id, { k: 'pos', m: m.id, lat, lng, acc: l.acc, spd: l.speed, hdg: l.heading, bat: l.battery == null ? null : l.battery, st: l.status });
-          return json(res, 200, { ok: true, panicAck: l.panicAck || null, watchers: [...opsRtc.values()].filter(v => v.aid === a.id && v.mid === m.id && v.exp > now).length });
+          if (lat != null && lng != null && now - (l.posAt || now) < 20000) opsAppend(a.id, { k: 'pos', m: m.id, lat, lng, acc: l.acc, spd: l.speed, hdg: l.heading, bat: l.battery == null ? null : l.battery, st: l.status });
+          return json(res, 200, { ok: true, now, panicAck: l.panicAck || null, watchers: [...opsRtc.values()].filter(v => v.aid === a.id && v.mid === m.id && v.exp > now).length });
         }
         if (p === '/api/ops/panic' && req.method === 'POST') { l.panicAt = Date.now(); l.panicAck = null; l.at = Date.now(); evt(a.id, { type: 'panic', mid: m.id, name: m.name, lat: l.lat == null ? null : l.lat, lng: l.lng == null ? null : l.lng }); staffLog({ role: 'ops', user: m.id }, 'ops.panic', a.id, m.name, a.station); return json(res, 200, { ok: true, at: l.panicAt }); }
         if (p === '/api/ops/panic/cancel' && req.method === 'POST') { l.panicAt = null; l.panicAck = null; evt(a.id, { type: 'panic_cancel', mid: m.id, name: m.name }); return json(res, 200, { ok: true }); }
@@ -1626,11 +1629,14 @@ const server = http.createServer(async (req, res) => {
         if (p === '/api/ops/rtc/offer' && req.method === 'POST') { const b = await readBody(req), v = opsRtc.get(String(b.vid || '')); if (!v || v.aid !== a.id || v.mid !== m.id) return json(res, 404, { error: 'No such viewer' }); if (typeof b.sdp !== 'string' || b.sdp.length > 60000) return json(res, 400, { error: 'Bad offer' }); v.offer = b.sdp; return json(res, 200, { ok: true }); }
         if (p === '/api/ops/clip' && req.method === 'PUT') {
           const ct = String(req.headers['content-type'] || ''); if (!clipOk(ct)) return json(res, 400, { error: 'Send a photo, video or audio clip' });
-          const mem = opsMem(a.id); if (mem.clips.length >= 200) return json(res, 400, { error: 'This assignment already holds 200 clips' });
+          const mem = opsMem(a.id), isLive = u.searchParams.get('live') === '1';
+          if (isLive) { if (mem.clips.filter(c => c.live).length >= 4000) return json(res, 400, { error: 'This assignment already holds the maximum live recording' }); if (!rate('seg|' + m.id, 30, 60000)) return json(res, 429, { error: 'Recording uploads too fast' }); }
+          else if (mem.clips.filter(c => !c.live).length >= 200) return json(res, 400, { error: 'This assignment already holds 200 clips' });
           const buf = await readRaw(req, MAX_CLIP); if (!buf.length) return json(res, 400, { error: 'Empty clip' });
           const id = 'c' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex'), dir = path.join(BLOB_DIR, 'ops', safeSeg(a.id)); fs.mkdirSync(dir, { recursive: true }); const fp = path.join(dir, id + '.enc'); fs.writeFileSync(fp, encBuf(a.id, buf)); mirror(fp);
           const sha = crypto.createHash('sha256').update(buf).digest('hex'), q = u.searchParams, latq = parseFloat(q.get('lat')), lngq = parseFloat(q.get('lng'));
           const meta = { id, mid: m.id, by: m.name, mime: ct.split(';')[0].toLowerCase(), size: buf.length, note: clean(q.get('note') || '', 140), lat: isFinite(latq) ? latq : null, lng: isFinite(lngq) ? lngq : null, sha256: sha };
+          if (isLive) { const t0q = parseInt(q.get('t0'), 10), durq = parseInt(q.get('dur'), 10); meta.live = true; meta.t0 = isFinite(t0q) && Math.abs(t0q - Date.now()) < 6 * 3600000 ? t0q : Date.now() - (isFinite(durq) ? durq : 10000); meta.dur = isFinite(durq) ? Math.max(500, Math.min(60000, durq)) : 10000; }
           opsAppend(a.id, Object.assign({ k: 'clip' }, meta)); return json(res, 200, { ok: true, clip: Object.assign({ at: Date.now() }, meta) });
         }
         return json(res, 403, { error: 'Not available to an officer on assignment' });
@@ -1642,7 +1648,9 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/ops/ice' && req.method === 'GET') return json(res, 200, { iceServers: ICE_SERVERS });
       if (p === '/api/ops/list' && req.method === 'GET') {
         if (ses.role === 'hq' && !can(ses, 'specialops')) return json(res, 403, { error: 'Your HQ role cannot see special assignments' });
-        const list = Object.values(A()).filter(a => a.status !== 'ended' && partOf(ses, a)).sort((x, y) => (x.status === y.status ? 0 : x.status === 'active' ? -1 : 1) || y.createdAt - x.createdAt).slice(0, 40).map(a => pubA(a, ses));
+        const full = String(u.searchParams.get('full') || '');      // past assignments are sent in short form (no marks, log or clips) except the one being opened
+        const lean = (v) => Object.assign(v, { events: [], anns: [], clips: [], members: v.members.map(m => Object.assign(m, { trail: [] })) });
+        const list = Object.values(A()).filter(a => a.status !== 'ended' && partOf(ses, a)).sort((x, y) => (x.status === y.status ? 0 : x.status === 'active' ? -1 : 1) || y.createdAt - x.createdAt).slice(0, 150).map(a => { const v = pubA(a, ses); return a.status === 'resolved' && a.id !== full ? lean(v) : v; });
         return json(res, 200, { assignments: list, now: Date.now(), canCreate: ses.role === 'hq' && can(ses, 'specialops'), role: ses.role });
       }
       if (p === '/api/ops/assignment' && req.method === 'POST') {

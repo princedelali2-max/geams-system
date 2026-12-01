@@ -7,28 +7,42 @@
 <title>GEAMS Special Assignment</title>
 <style>
 :root{--bg:#0b1220;--panel:#111b2e;--line:#22304d;--tx:#e6edf7;--mut:#8da2c0;--ac:#2563eb;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif}
-.wrap{max-width:520px;margin:0 auto;padding:14px 14px 40px}
-h1{font-size:1.15rem;margin:0}h2{font-size:1rem;margin:0 0 8px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}
-.note{color:var(--mut);font-size:.8rem}.err{color:#fca5a5;min-height:1.3em;font-size:.85rem}
-input,button,select{font:inherit;color:var(--tx);background:#0d1628;border:1px solid var(--line);border-radius:10px;padding:12px;width:100%}
-input{letter-spacing:.08em;text-transform:uppercase;font-size:1.2rem;text-align:center}
-#note{text-transform:none;letter-spacing:0;font-size:1rem;text-align:left}
+*{box-sizing:border-box}html,body{height:100%}body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.35 system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;overflow:hidden}
+.wrap{max-width:520px;margin:0 auto;max-height:100vh;max-height:100dvh;overflow:auto}#login{margin:14px}
+/* the shared Display-and-language button sits top right on this page so it never covers the tab bar */
+#geams-a11y-fab{left:auto!important;right:8px!important;bottom:auto!important;top:8px!important}
+h1{font-size:1.05rem;margin:0}h2{font-size:.95rem;margin:0 0 6px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px;margin:10px 0}
+.note{color:var(--mut);font-size:.78rem}.err{color:#fca5a5;min-height:1.2em;font-size:.82rem}
+input,button,select{font:inherit;color:var(--tx);background:#0d1628;border:1px solid var(--line);border-radius:10px;padding:10px;width:100%}
+input{letter-spacing:.08em;text-transform:uppercase;font-size:1.15rem;text-align:center}
+#note,#chatin,#mklabel{text-transform:none;letter-spacing:0;font-size:1rem;text-align:left}
 button{cursor:pointer;width:auto}button.p{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:600}button:disabled{opacity:.5}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row>*{flex:1 1 auto}
 .hide{display:none!important}
-.stg{display:grid;grid-template-columns:1fr 1fr;gap:8px}.stg button{padding:14px 8px;font-weight:600}.stg button.on{background:var(--ac);border-color:var(--ac);color:#fff}
+/* the signed-in screen is exactly one phone screen high: a header, one page at a time, and a tab bar. Nothing needs scrolling to reach it. */
+#app{display:flex;flex-direction:column;height:100vh;height:100dvh;max-width:560px;margin:0 auto}
+#hd{padding:8px 56px 6px 12px;border-bottom:1px solid var(--line);background:var(--panel)}
+#hd .top{display:flex;justify-content:space-between;align-items:center;gap:8px}#hd h1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#hd button{padding:5px 10px;font-size:.8rem}
+#conn{display:flex;gap:6px;flex-wrap:wrap;margin-top:5px}
+main{flex:1;min-height:0;overflow:auto;padding:10px 12px;-webkit-overflow-scrolling:touch}
+.pg{display:flex;flex-direction:column;gap:10px;min-height:100%}
+nav{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--line);background:var(--panel);padding-bottom:env(safe-area-inset-bottom)}
+nav button{border:none;border-radius:0;background:transparent;padding:9px 2px 7px;font-size:.74rem;color:var(--mut);position:relative;width:100%}
+nav button b{display:block;font-size:1.25rem;line-height:1.1;font-weight:400}nav button.on{color:#fff;background:#16233d;box-shadow:inset 0 2px 0 var(--ac)}
+nav .bd{position:absolute;top:3px;right:22%;min-width:17px;height:17px;border-radius:9px;background:var(--bad);color:#fff;font-size:.66rem;line-height:17px;font-style:normal;padding:0 4px}
+.stg{display:grid;grid-template-columns:1fr 1fr;gap:7px}.stg button{padding:11px 6px;font-weight:600;font-size:.92rem}.stg button.on{background:var(--ac);border-color:var(--ac);color:#fff}
 .stg button.sup.on{background:#b45309;border-color:#f59e0b}
-#help{width:100%;padding:22px;font-size:1.15rem;font-weight:700;background:#7f1d1d;border:2px solid var(--bad);color:#fff;position:relative;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+#help{width:100%;padding:18px;font-size:1.1rem;font-weight:700;background:#7f1d1d;border:2px solid var(--bad);color:#fff;position:relative;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:manipulation}
 #help .fill{position:absolute;left:0;top:0;bottom:0;width:0;background:#dc2626;transition:width 1.5s linear}#help.hold .fill{width:100%}#help span{position:relative}
-.pill:empty{display:none}.pill{display:inline-block;border-radius:99px;padding:2px 10px;font-size:.78rem;border:1px solid var(--line)}
+.pill:empty{display:none}.pill{display:inline-block;border-radius:99px;padding:1px 9px;font-size:.72rem;border:1px solid var(--line)}
 .pill.ok{background:#14532d;border-color:var(--ok)}.pill.bad{background:#7f1d1d;border-color:var(--bad)}.pill.warn{background:#78350f;border-color:var(--warn)}
-video{width:100%;border-radius:10px;background:#000;max-height:34vh}
-.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:.88rem}.kv b{color:var(--mut);font-weight:500}
-.chat{height:200px;overflow:auto;background:#0d1628;border:1px solid var(--line);border-radius:10px;padding:8px;margin:8px 0}.chat .m{margin:0 0 6px}.chat .m b{color:#93c5fd}.chat .m.me b{color:#86efac}
-.banner{background:#422006;border:1px solid var(--warn);border-radius:12px;padding:12px;margin:12px 0}
-.mk{font-size:.88rem;border-bottom:1px solid var(--line);padding:4px 0}
+video{width:100%;border-radius:10px;background:#000;max-height:26vh}
+.chat{flex:1;min-height:120px;overflow:auto;background:#0d1628;border:1px solid var(--line);border-radius:10px;padding:8px}.chat .m{margin:0 0 6px}.chat .m b{color:#93c5fd}.chat .m.me b{color:#86efac}
+.banner{background:#422006;border:1px solid var(--warn);border-radius:12px;padding:10px;margin:8px 12px 0}
+.mk{font-size:.86rem;border-bottom:1px solid var(--line);padding:5px 0}#mks{flex:1;min-height:80px;overflow:auto}
+.big{padding:13px 8px;text-align:center;border-radius:10px;background:#0d1628;border:1px solid var(--line);cursor:pointer;font-size:.95rem}
 </style>
 </head>
 <body>
@@ -42,94 +56,97 @@ video{width:100%;border-radius:10px;background:#000;max-height:34vh}
     <button class="p" id="lgo" style="width:100%">Join assignment</button>
   </div>
 
-  <div id="app" class="hide">
-    <div class="card">
-      <div class="row" style="justify-content:space-between"><div><h1 id="aname"></h1><div class="note" id="who"></div></div><button id="out" style="flex:0 0 auto">Leave</button></div>
-      <p class="note" id="anote"></p>
-      <div id="conn" class="row" style="margin-top:6px"><span class="pill" id="p-gps">Position: waiting</span><span class="pill" id="p-net">Control room: not yet</span><span class="pill" id="p-bat"></span></div>
-    </div>
-
-    <div id="resolved" class="banner hide"><b>✔ This assignment has been resolved.</b><div class="note" id="resolvedtx">Sharing is paused. If it is reopened, this page resumes by itself.</div></div>
-
-    <div class="card">
-      <button id="help" type="button"><i class="fill"></i><span>🆘 HOLD 2 SECONDS FOR HELP</span></button>
-      <div id="helpst" class="note" style="margin-top:8px"></div>
-      <button id="helpx" class="hide" style="width:100%;margin-top:8px">I am safe: cancel help call</button>
-    </div>
-
-    <div class="card">
-      <h2>My status</h2>
-      <div class="stg" id="stg"></div>
-      <label class="note" for="note" style="display:block;margin-top:10px">Short message for the control room (optional)</label>
-      <div class="row"><input id="note" maxlength="140" placeholder="e.g. Suspect vehicle seen on Ring Road"><button id="notego" style="flex:0 0 auto">Send</button></div>
-    </div>
-
-    <div class="card">
-      <h2>Chat with the team</h2>
-      <div class="chat" id="chat" aria-live="polite"></div>
-      <div class="row"><input id="chatin" maxlength="500" placeholder="Message HQ, the control room and the team" style="text-transform:none;letter-spacing:0;font-size:1rem;text-align:left"><button id="chatgo" style="flex:0 0 auto">Send</button></div>
-      <div class="err" id="chaterr"></div>
-    </div>
-
-    <div class="card">
-      <h2>Marks on the map</h2>
-      <p class="note">Marks added by HQ, the control room or colleagues appear here. Mark your own position with a short label.</p>
-      <div class="row"><input id="mklabel" maxlength="80" placeholder="Label, e.g. Roadblock here" style="text-transform:none;letter-spacing:0;font-size:1rem;text-align:left"><button id="mkgo" style="flex:0 0 auto">📍 Mark my position</button></div>
-      <div id="mks"></div><div class="err" id="mkerr"></div>
-    </div>
-
-    <div class="card">
-      <h2>Live camera</h2>
-      <p class="note">Streams straight from this phone to HQ and the control room. It uses a lot of mobile data and needs a good signal. Nothing is recorded by the server.</p>
-      <div class="row"><select id="cam" aria-label="Camera"><option value="environment">Back camera</option><option value="user">Front camera</option></select><label class="note" style="flex:0 0 auto"><input id="mic" type="checkbox" style="width:auto;display:inline"> with sound</label></div>
-      <video id="pv" class="hide" playsinline muted autoplay></video>
-      <div class="row" style="margin-top:8px"><button id="golive" class="p">📹 Go live</button><button id="stoplive" class="hide">Stop live camera</button></div>
-      <div class="note" id="livest"></div>
-    </div>
-
-    <div class="card">
-      <h2>Send a photo or video clip</h2>
-      <p class="note">Works on weak signals. The clip is sent with your position and appears at HQ and the control room.</p>
-      <div class="row"><label class="p" style="flex:1;border-radius:10px;text-align:center;padding:12px;background:#0d1628;border:1px solid var(--line);cursor:pointer">📷 Photo<input class="hide" id="ph" type="file" accept="image/*" capture="environment"></label>
-      <label style="flex:1;border-radius:10px;text-align:center;padding:12px;background:#0d1628;border:1px solid var(--line);cursor:pointer">🎥 Video clip<input class="hide" id="vd" type="file" accept="video/*" capture="environment"></label></div>
-      <div class="note" id="upst"></div>
-    </div>
-
-    <p class="note">Your position is shared only while this page stays open. Keep the screen on and do not switch to another app for long: phones pause pages in the background. Indoors or under cover the GPS can be wrong; the accuracy shown to HQ is the phone's own estimate.</p>
-  </div>
 </div>
+  <div id="app" class="hide">
+    <div id="hd">
+      <div class="top"><div style="min-width:0"><h1 id="aname"></h1><div class="note" id="who"></div></div></div>
+      <div id="conn"><span class="pill" id="p-gps">Position: waiting</span><span class="pill" id="p-net">Control room: not yet</span><span class="pill" id="p-bat"></span></div>
+    </div>
+    <div id="resolved" class="banner hide"><b>✔ This assignment has been resolved.</b><div class="note" id="resolvedtx">Sharing is paused. If it is reopened, this page resumes by itself.</div></div>
+    <main>
+      <section class="pg" data-p="status">
+        <div class="card" style="margin:0">
+          <button id="help" type="button"><i class="fill"></i><span>🆘 HOLD 2 SECONDS FOR HELP</span></button>
+          <div id="helpst" class="note" style="margin-top:6px"></div>
+          <button id="helpx" class="hide" style="width:100%;margin-top:6px">I am safe: cancel help call</button>
+        </div>
+        <div class="card" style="margin:0">
+          <h2>My status</h2>
+          <div class="stg" id="stg"></div>
+          <div class="row" style="margin-top:8px"><input id="note" maxlength="140" placeholder="Short message for the control room"><button id="notego" style="flex:0 0 auto">Send</button></div>
+          <div class="row" style="margin-top:6px;flex-wrap:nowrap"><div class="note" id="lastsent">No position sent yet. Waiting for GPS.</div><button id="out" style="flex:0 0 auto;padding:4px 10px;font-size:.8rem">Leave</button></div>
+          <p class="note" id="anote" style="margin:6px 0 0"></p>
+        </div>
+      </section>
+      <section class="pg hide" data-p="chat">
+        <div class="chat" id="chat" aria-live="polite"></div>
+        <div class="row" style="flex:0 0 auto;flex-wrap:nowrap"><input id="chatin" maxlength="500" placeholder="Message HQ, the control room and the team"><button id="chatgo" style="flex:0 0 auto">Send</button></div>
+        <div class="err" id="chaterr" style="min-height:0"></div>
+      </section>
+      <section class="pg hide" data-p="marks">
+        <div class="row" style="flex:0 0 auto;flex-wrap:nowrap"><input id="mklabel" maxlength="80" placeholder="Label, e.g. Roadblock here"><button id="mkgo" class="p" style="flex:0 0 auto">📍 Mark here</button></div>
+        <div class="err" id="mkerr" style="min-height:0"></div>
+        <div class="note">Marks from HQ, the control room and colleagues, nearest first.</div>
+        <div id="mks"></div>
+      </section>
+      <section class="pg hide" data-p="cam">
+        <div class="card" style="margin:0">
+          <div class="row"><select id="cam" aria-label="Camera"><option value="environment">Back camera</option><option value="user">Front camera</option></select></div>
+          <div class="row" style="margin-top:6px"><label class="note" style="flex:1 1 40%"><input id="mic" type="checkbox" style="width:auto;display:inline"> with sound</label><label class="note" style="flex:1 1 55%"><input id="rec" type="checkbox" checked style="width:auto;display:inline"> save a recording for replay (more data)</label></div>
+          <video id="pv" class="hide" playsinline muted autoplay></video>
+          <div class="row" style="margin-top:8px"><button id="golive" class="p">📹 Go live</button><button id="stoplive" class="hide">Stop live camera</button></div>
+          <div class="note" id="livest"></div><div class="note" id="recst"></div>
+        </div>
+        <div class="card" style="margin:0">
+          <h2>Photo or video clip</h2>
+          <div class="row"><label class="big" style="flex:1">📷 Photo<input class="hide" id="ph" type="file" accept="image/*" capture="environment"></label>
+          <label class="big" style="flex:1">🎥 Video clip<input class="hide" id="vd" type="file" accept="video/*" capture="environment"></label></div>
+          <div class="note" id="upst" style="margin-top:6px"></div>
+        </div>
+        <p class="note" style="margin:0">Live camera goes straight from this phone to HQ and the control room. With "save a recording" on, the phone also sends the camera in short parts to the encrypted record so HQ can replay it later. Keep this page open and the screen on.</p>
+      </section>
+    </main>
+    <nav id="nav"><button data-t="status" class="on"><b>🛡</b>Status</button><button data-t="chat"><b>💬</b>Chat<i class="bd hide" id="bd-chat"></i></button><button data-t="marks"><b>📍</b>Marks</button><button data-t="cam"><b>📹</b>Camera</button></nav>
+  </div>
 <script>
 (function(){
 'use strict';
 const $=id=>document.getElementById(id);
 const STATUSES=[['standby','Standing by'],['en_route','On my way'],['in_position','In position'],['engaged','Engaged'],['need_support','Need support'],['withdrawing','Withdrawing'],['done','Task done']];
-let token='',me=null,status='standby',fix=null,watchId=null,pingT=null,wake=null,helpAt=null,stream=null,pollT=null,peers=new Map(),up=null;
+let token='',me=null,status='standby',fix=null,watchId=null,gpsT=null,pingT=null,wake=null,helpAt=null,stream=null,pollT=null,peers=new Map(),up=null,skew=0,tabNow='status',unread=0,sentFix=null;
 const sv=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}};const ld=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
 async function api(m,p,b,raw){const h={};if(token)h.Authorization='Bearer '+token;let body;if(raw){body=raw.body;h['Content-Type']=raw.type}else if(b!==undefined){h['Content-Type']='application/json';body=JSON.stringify(b)}
  const r=await fetch(p,{method:m,headers:h,body});let j=null;try{j=await r.json()}catch(e){}if(r.status===401&&token&&p!=='/api/ops/join'){gone(j&&j.error);throw new Error('signed out')}if(r.status===409&&j&&j.state){onResolved()}if(!r.ok)throw new Error((j&&j.error)||('Error '+r.status));return j}
 function gone(msg){stopAll();token='';sv('geams-ops-token',null);$('app').classList.add('hide');$('login').classList.remove('hide');$('lerr').textContent=msg||'You have been signed out.'}
 let resolved=false,resT=null,chatSeq=0,chatT=null,annT=null;
-function onResolved(){if(resolved)return;resolved=true;$('resolved').classList.remove('hide');stopLive();clearInterval(pingT);pingT=null;clearInterval(chatT);chatT=null;clearInterval(annT);annT=null;
+function onResolved(){if(resolved)return;resolved=true;rec.q.length=0;$('resolved').classList.remove('hide');stopLive();clearInterval(pingT);pingT=null;clearInterval(chatT);chatT=null;clearInterval(annT);annT=null;
  resT=setInterval(async()=>{try{const d=await api('GET','/api/ops/me');if(d.assignment.status==='active'){clearInterval(resT);resT=null;resolved=false;$('resolved').classList.add('hide');ping();pingT=setInterval(ping,5000);startSocial()}}catch(e){}},6000)}
 const hav=(a,b,c,d)=>{const R=6371000,t=x=>x*Math.PI/180,x=t(c-a),y=t(d-b),q=Math.sin(x/2)**2+Math.cos(t(a))*Math.cos(t(c))*Math.sin(y/2)**2;return 2*R*Math.asin(Math.sqrt(q))};
 const hm=t=>new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
-async function pollChat(){try{const r=await api('GET','/api/ops/chat?since='+chatSeq);const box=$('chat');if(r.msgs.length){r.msgs.forEach(m=>{const d=document.createElement('div');d.className='m'+(me&&m.by===me.member.name&&m.label==='Officer'?' me':'');const b=document.createElement('b');b.textContent=m.by;const sp=document.createElement('span');sp.className='note';sp.textContent=' '+m.label+' · '+hm(m.at);const t=document.createElement('div');t.textContent=m.text;d.append(b,sp,t);box.appendChild(d)});chatSeq=r.seq;box.scrollTop=box.scrollHeight}$('chaterr').textContent=''}catch(e){}}
+async function pollChat(){try{const r=await api('GET','/api/ops/chat?since='+chatSeq);const box=$('chat');if(r.msgs.length){r.msgs.forEach(m=>{const d=document.createElement('div');d.className='m'+(me&&m.by===me.member.name&&m.label==='Officer'?' me':'');const b=document.createElement('b');b.textContent=m.by;const sp=document.createElement('span');sp.className='note';sp.textContent=' '+m.label+' · '+hm(m.at);const t=document.createElement('div');t.textContent=m.text;d.append(b,sp,t);box.appendChild(d);if(tabNow!=='chat'&&!(me&&m.by===me.member.name&&m.label==='Officer'))unread++});chatSeq=r.seq;box.scrollTop=box.scrollHeight;badge()}$('chaterr').textContent=''}catch(e){}}
 async function pollAnn(){try{const r=await api('GET','/api/ops/ann');const box=$('mks');box.innerHTML='';if(!r.anns.length){const d=document.createElement('div');d.className='note';d.textContent='No marks yet.';box.appendChild(d);return}
  r.anns.slice().reverse().slice(0,20).forEach(n=>{const d=document.createElement('div');d.className='mk';const p=n.pts[0];let dist='';if(fix&&p)dist=' · '+(()=>{const m=hav(fix.lat,fix.lng,p.lat,p.lng);return m<1000?Math.round(m)+' m away':(m/1000).toFixed(1)+' km away'})();d.textContent=({pin:'📍',line:'➖',area:'⬠'}[n.kind]||'')+' '+(n.label||'(no label)')+' · '+n.by+' ('+n.byLabel+') '+hm(n.at)+dist;box.appendChild(d)})}catch(e){}}
 function startSocial(){clearInterval(chatT);clearInterval(annT);pollChat();pollAnn();chatT=setInterval(pollChat,2000);annT=setInterval(pollAnn,4000)}
 function buildStatus(){const g=$('stg');g.innerHTML='';STATUSES.forEach(([k,t])=>{const b=document.createElement('button');b.type='button';b.textContent=t;b.dataset.s=k;if(k==='need_support')b.className='sup';if(k===status)b.classList.add('on');b.onclick=()=>{status=k;buildStatus();ping()};g.appendChild(b)})}
 function pill(id,t,c){const e=$(id);e.textContent=t;e.className='pill'+(c?' '+c:'')}
+function setFix(p){fix={lat:p.coords.latitude,lng:p.coords.longitude,acc:p.coords.accuracy,speed:p.coords.speed,heading:p.coords.heading,at:Date.now()};pill('p-gps','Position: ±'+Math.round(fix.acc)+' m',fix.acc>100?'warn':'ok')}
 function startGps(){
  if(!navigator.geolocation){pill('p-gps','Position: this phone has no GPS','bad');return}
- watchId=navigator.geolocation.watchPosition(p=>{fix={lat:p.coords.latitude,lng:p.coords.longitude,acc:p.coords.accuracy,speed:p.coords.speed,heading:p.coords.heading,at:Date.now()};pill('p-gps','Position: ±'+Math.round(fix.acc)+' m',fix.acc>100?'warn':'ok')},
-  e=>{pill('p-gps',e.code===1?'Position: permission refused. Allow location for this page.':'Position: no signal','bad')},{enableHighAccuracy:true,maximumAge:3000,timeout:20000})}
+ if(window.isSecureContext===false)pill('p-gps','Position blocked: open this page with https://','bad');
+ const err=e=>{pill('p-gps',e.code===1?(window.isSecureContext===false?'Position blocked: open this page with https://':'Position: permission refused. Allow location for this page.'):'Position: no signal yet','bad')};
+ watchId=navigator.geolocation.watchPosition(setFix,err,{enableHighAccuracy:true,maximumAge:3000,timeout:20000});
+ /* a phone only reports a watch fix when it MOVES, so a phone standing still would go silent: ask again whenever the last fix is older than 8 s */
+ clearInterval(gpsT);gpsT=setInterval(()=>{if(!fix||Date.now()-fix.at>8000)navigator.geolocation.getCurrentPosition(setFix,()=>{},{enableHighAccuracy:true,maximumAge:0,timeout:12000})},6000)}
 async function ping(){if(!token)return;const b={status};b.note=$('note').dataset.sent||undefined;
- if(fix&&Date.now()-fix.at<60000){b.lat=fix.lat;b.lng=fix.lng;b.acc=fix.acc;if(fix.speed!=null&&fix.speed>=0)b.speed=fix.speed;if(fix.heading!=null&&!isNaN(fix.heading))b.heading=fix.heading}
+ if(fix){b.age=Date.now()-fix.at;b.lat=fix.lat;b.lng=fix.lng;b.acc=fix.acc;sentFix=fix;if(fix.speed!=null&&fix.speed>=0)b.speed=fix.speed;if(fix.heading!=null&&!isNaN(fix.heading))b.heading=fix.heading}
  try{const bt=await navigator.getBattery?.();if(bt)b.battery=Math.round(bt.level*100)}catch(e){}
  if(b.battery!=null)pill('p-bat','🔋 '+b.battery+'%',b.battery<20?'warn':'');
- try{const r=await api('POST','/api/ops/ping',b);pill('p-net','Control room: connected '+new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'}),'ok');showHelp(r.panicAck)}catch(e){if(e.message!=='signed out')pill('p-net','Control room: not reaching ('+e.message+')','bad')}}
+ const t1=Date.now();try{const r=await api('POST','/api/ops/ping',b);if(r.now)skew=Math.round(r.now-(t1+Date.now())/2);pill('p-net','Control room: connected '+new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'}),'ok');showHelp(r.panicAck);$('lastsent').textContent=b.lat!=null?'Sent to control room: '+b.lat.toFixed(5)+', '+b.lng.toFixed(5)+' (±'+Math.round(b.acc||0)+' m'+(b.age>15000?', fix '+Math.round(b.age/1000)+' s old':'')+') at '+new Date().toLocaleTimeString():'No position sent yet. Waiting for GPS.'}catch(e){if(e.message!=='signed out')pill('p-net','Control room: not reaching ('+e.message+')','bad')}}
 function showHelp(ack){const on=!!helpAt;$('helpx').classList.toggle('hide',!on);$('helpst').textContent=!on?'':(ack?'✅ '+ack.by+' has seen your help call.':'Help call sent. Waiting for HQ or the control room to acknowledge.')}
+function badge(){const e=$('bd-chat');e.textContent=unread>9?'9+':unread;e.classList.toggle('hide',!unread)}
+function tab(n){tabNow=n;document.querySelectorAll('[data-p]').forEach(x=>x.classList.toggle('hide',x.dataset.p!==n));document.querySelectorAll('#nav button').forEach(x=>x.classList.toggle('on',x.dataset.t===n));if(n==='chat'){unread=0;badge();const c=$('chat');c.scrollTop=c.scrollHeight}if(n==='marks')pollAnn()}
 function wire(){
+ document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>tab(b.dataset.t));tab('status');
  const hb=$('help');let ht=null;const start=e=>{e.preventDefault();if(helpAt)return;hb.classList.add('hold');ht=setTimeout(async()=>{hb.classList.remove('hold');try{await api('POST','/api/ops/panic',{});helpAt=Date.now();showHelp(null);if(navigator.vibrate)navigator.vibrate(200)}catch(er){$('helpst').textContent='Help call NOT sent: '+er.message+'. Phone the control room.'}},1500)};
  const stop=()=>{hb.classList.remove('hold');clearTimeout(ht)};['pointerdown'].forEach(ev=>hb.addEventListener(ev,start));['pointerup','pointerleave','pointercancel'].forEach(ev=>hb.addEventListener(ev,stop));
  $('helpx').onclick=async()=>{try{await api('POST','/api/ops/panic/cancel',{});helpAt=null;showHelp(null)}catch(e){$('helpst').textContent=e.message}};
@@ -143,14 +160,26 @@ async function sendClip(f,inp){if(!f)return;const st=$('upst');if(f.size>40*1024
  up=f;st.textContent='Sending '+(f.type.startsWith('video')?'video':'photo')+' ('+(f.size/1048576).toFixed(1)+' MB)…';
  const q=new URLSearchParams();if(fix){q.set('lat',fix.lat);q.set('lng',fix.lng)}const nt=$('note').value.trim();if(nt)q.set('note',nt);
  try{await api('PUT','/api/ops/clip?'+q,undefined,{body:f,type:f.type||'image/jpeg'});st.textContent='✅ Sent '+new Date().toLocaleTimeString();up=null}catch(e){st.innerHTML='';const s=document.createElement('span');s.textContent='NOT sent: '+e.message+'. ';const b=document.createElement('button');b.textContent='Try again';b.onclick=()=>sendClip(f,inp);st.appendChild(s);st.appendChild(b)}inp.value=''}
+/* camera recording for replay: the phone records its camera in 10-second parts and sends each part (encrypted by the server) to the assignment record */
+const SEG=10000,rec={on:false,mime:'',timer:null,mr:null,q:[],busy:false,sent:0,lastUp:0,dropped:0,fail:''};
+function recMime(){if(!window.MediaRecorder)return'';return['video/webm;codecs=vp8,opus','video/webm;codecs=vp8','video/webm','video/mp4'].find(t=>{try{return MediaRecorder.isTypeSupported(t)}catch(e){return false}})||''}
+function recShow(){const e=$('recst');if(!rec.on&&!rec.sent&&!rec.q.length){e.textContent=rec.fail;return}e.textContent=(rec.on?'⏺ Saving recording: ':'Recording: ')+rec.sent+' part'+(rec.sent===1?'':'s')+' saved'+(rec.q.length?', '+rec.q.length+' waiting to send':'')+(rec.dropped?', '+rec.dropped+' lost (weak signal)':'')+(rec.fail?'. '+rec.fail:'')}
+function startRec(){rec.fail='';rec.sent=0;rec.dropped=0;if(!$('rec').checked){rec.fail='Not saving a recording: HQ can watch live but cannot replay it.';recShow();return}const m=recMime();if(!m){rec.fail='This phone cannot record video in the browser, so replay will have no camera picture.';recShow();return}rec.on=true;rec.mime=m;recCycle();recShow()}
+function recCycle(){if(!rec.on||!stream)return;let mr;try{mr=new MediaRecorder(stream,{mimeType:rec.mime,videoBitsPerSecond:600000,audioBitsPerSecond:32000})}catch(e){rec.on=false;rec.fail='Recording could not start: '+e.message;recShow();return}
+ const ch=[],t0=Date.now()+skew;mr.ondataavailable=e=>{if(e.data&&e.data.size)ch.push(e.data)};
+ mr.onstop=()=>{const dur=Date.now()+skew-t0;if(ch.length&&dur>400){rec.q.push({blob:new Blob(ch,{type:rec.mime.split(';')[0]}),t0,dur});while(rec.q.length>40){rec.q.shift();rec.dropped++}recPump()}if(rec.on&&stream)recCycle()};
+ try{mr.start()}catch(e){rec.on=false;rec.fail='Recording could not start: '+e.message;recShow();return}rec.mr=mr;rec.timer=setTimeout(()=>{try{if(mr.state==='recording')mr.stop()}catch(e){}},SEG)}
+function stopRec(){rec.on=false;clearTimeout(rec.timer);try{if(rec.mr&&rec.mr.state==='recording')rec.mr.stop()}catch(e){}}
+async function recPump(){if(rec.busy)return;rec.busy=true;try{while(rec.q.length&&token&&!resolved){const s0=rec.q[0];const q=new URLSearchParams({live:'1',t0:s0.t0,dur:s0.dur});if(fix){q.set('lat',fix.lat);q.set('lng',fix.lng)}
+  try{await api('PUT','/api/ops/clip?'+q,undefined,{body:s0.blob,type:s0.blob.type});rec.q.shift();rec.sent++;rec.lastUp=Date.now();rec.fail=''}catch(e){if(e.message==='signed out'||resolved){rec.q.length=0}else{rec.fail='Sending paused: '+e.message}break}}}finally{rec.busy=false;recShow()}if(rec.q.length&&token&&!resolved)setTimeout(recPump,5000)}
 /* live video: the phone makes one connection per watcher; the server only passes the connection details between the two */
 async function goLive(){
  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||!window.RTCPeerConnection){$('livest').textContent='This phone or browser cannot stream live video. Use photo or clip instead.';return}
  try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:$('cam').value},width:{ideal:640},height:{ideal:480},frameRate:{ideal:15,max:24}},audio:$('mic').checked})}catch(e){$('livest').textContent='Camera not available: '+(e.name==='NotAllowedError'?'permission refused. Allow camera for this page.':e.message);return}
  const v=$('pv');v.srcObject=stream;v.classList.remove('hide');$('golive').classList.add('hide');$('stoplive').classList.remove('hide');
  try{await api('POST','/api/ops/live',{on:true})}catch(e){$('livest').textContent='Could not tell the control room: '+e.message;stopLive();return}
- $('livest').textContent='Live. Waiting for HQ or the control room to open the feed…';pollT=setInterval(poll,1500)}
-async function stopLive(){clearInterval(pollT);pollT=null;peers.forEach(p=>{try{p.pc.close()}catch(e){}});peers.clear();if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('pv').classList.add('hide');$('pv').srcObject=null;$('golive').classList.remove('hide');$('stoplive').classList.add('hide');$('livest').textContent='';if(token)try{await api('POST','/api/ops/live',{on:false})}catch(e){}}
+ $('livest').textContent='Live. Waiting for HQ or the control room to open the feed…';pollT=setInterval(poll,1500);startRec()}
+async function stopLive(){stopRec();clearInterval(pollT);pollT=null;peers.forEach(p=>{try{p.pc.close()}catch(e){}});peers.clear();if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('pv').classList.add('hide');$('pv').srcObject=null;$('golive').classList.remove('hide');$('stoplive').classList.add('hide');$('livest').textContent='';if(token)try{await api('POST','/api/ops/live',{on:false})}catch(e){}}
 async function poll(){if(!stream)return;let r;try{r=await api('GET','/api/ops/rtc/poll')}catch(e){return}
  for(const w of r.watch||[])offerTo(w.vid);
  for(const a of r.answers||[]){const p=peers.get(a.vid);if(p&&p.pc.signalingState==='have-local-offer')p.pc.setRemoteDescription({type:'answer',sdp:a.sdp}).catch(()=>{})}
@@ -162,7 +191,7 @@ async function offerTo(vid){
   await pc.setLocalDescription(await pc.createOffer());
   await new Promise(res=>{if(pc.iceGatheringState==='complete')return res();const t=setTimeout(res,3500);pc.onicegatheringstatechange=()=>{if(pc.iceGatheringState==='complete'){clearTimeout(t);res()}}});
   await api('POST','/api/ops/rtc/offer',{vid,sdp:pc.localDescription.sdp})}catch(e){peers.delete(vid)}}
-function stopAll(){clearInterval(chatT);clearInterval(annT);clearInterval(resT);resolved=false;chatSeq=0;$('chat').innerHTML='';$('resolved').classList.add('hide');if(watchId!=null)navigator.geolocation.clearWatch(watchId);watchId=null;clearInterval(pingT);pingT=null;stopLive();try{wake&&wake.release()}catch(e){}wake=null}
+function stopAll(){clearInterval(gpsT);gpsT=null;fix=null;sentFix=null;unread=0;badge();rec.q.length=0;clearInterval(chatT);clearInterval(annT);clearInterval(resT);resolved=false;chatSeq=0;$('chat').innerHTML='';$('resolved').classList.add('hide');if(watchId!=null)navigator.geolocation.clearWatch(watchId);watchId=null;clearInterval(pingT);pingT=null;stopLive();try{wake&&wake.release()}catch(e){}wake=null}
 async function enter(d){me=d;$('login').classList.add('hide');$('app').classList.remove('hide');$('aname').textContent=d.assignment.name;$('who').textContent=d.member.name+(d.member.role?' · '+d.member.role:'');$('anote').textContent=d.assignment.notes||'';
  if(d.status)status=d.status;helpAt=d.panicAt||null;buildStatus();showHelp(d.panicAck);startGps();if(d.assignment.status!=='active'){onResolved()}else{ping();pingT=setInterval(ping,5000);startSocial()}try{wake=await navigator.wakeLock?.request('screen')}catch(e){}}
 document.addEventListener('visibilitychange',async()=>{if(document.visibilityState==='visible'&&token){try{wake=await navigator.wakeLock?.request('screen')}catch(e){}ping()}});
