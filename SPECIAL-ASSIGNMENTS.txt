@@ -7,3 +7,5 @@ ROUND 4 (found on real phones): live camera, uploads and officer positions
 - The web server in front of GEAMS must allow request bodies above 40 MB. nginx: client_max_body_size 45m. Caddy: request_body max_size 45MB. (The sample files in deploy/ already say this; a server still on the nginx default of 1 MB or the old 25 MB rejects longer clips.)
 - Live video and positions must be served over https. On plain http, phone browsers refuse GPS and camera.
 Test: t_specialops_v4.js
+- The officer's first screen now has its own "Go live" button (it becomes "Stop live camera" while live), so officers do not need to open the Camera tab to find it.
+- Position updates: the phone reports every 3 seconds, and at once when it has moved 15 m or more, so HQ's map follows a moving officer closely. Test: t_specialops_v5.js (officer walks, HQ pin and trail follow, photo and video upload show at HQ).
