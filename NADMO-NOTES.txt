@@ -1,0 +1,35 @@
+GEAMS · NADMO MODULE (new)
+==========================
+Open: geams-nadmo.html
+
+WHO GETS AN ACCOUNT
+The HQ owner (HQ dashboard > agency accounts) chooses "NADMO" and a level:
+  national  - sees and works in all 16 regions
+  regional  - one region only
+  district  - one district only
+The server enforces this. A first password is shown once; the person must choose their own.
+
+WHAT IT DOES (all data is entered by staff; nothing is pre-filled or simulated)
+- Incidents: record, status, damage and needs assessment, support requests, timeline, map, CSV.
+- Weather and warnings: live model forecast and river-flow from Open-Meteo for regional capitals
+  (approximate positions), the phone's position, or typed coordinates. Screening flags are simple
+  thresholds (30/50 mm rain, 45/60 km/h gusts, thunderstorm) and are NOT official. Official source: GMet.
+  Early-warning messages (advisory/watch/warning) by national and regional offices.
+- Relief stock: items, receive / issue / correct ledger, low-stock marking.
+- Preparedness: Disaster Volunteer Groups and disaster management committees registers.
+- Office chat: channels for all NADMO, each region, each district.
+- Plans and documents register (location and review dates, not the files).
+- Reports: situation report from stored records, print / PDF.
+- NADMO duties: Act 927 functions and what this app covers.
+
+KNOWN LIMITS (be honest with NADMO)
+- Support requests are recorded in NADMO's log only; they are NOT delivered to Police, Fire or Ambulance apps.
+- Early-warning messages are shown only to NADMO staff here; no SMS or public push.
+- Weather needs internet and uses Open-Meteo directly from the browser (CSP allows api.open-meteo.com
+  and flood-api.open-meteo.com). Open-Meteo's free service is for non-commercial use; check its terms
+  or take a commercial plan before a paid deployment.
+- Not tested with NADMO staff or on real phones yet. Our own test (t_nadmo.js) passes 75 checks.
+- Regional capital coordinates are approximate. Mandate text should be checked against the Act with NADMO.
+
+FILES CHANGED: geams-server.js, vendor/geams-agency-admin.js. NEW: geams-nadmo.html, geams-nadmo-api.js.
+geams-persist.js is unchanged.

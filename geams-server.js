@@ -148,7 +148,7 @@ function cspHeader() {
   const cfgHosts = [process.env.GEAMS_TILE_URL, process.env.GEAMS_ROUTE_URL, process.env.GEAMS_GEOCODE_URL].map(origin).filter(Boolean);
   const extra = String(process.env.GEAMS_CSP_EXTRA_HOSTS || '').split(/[\s,]+/).filter(Boolean);
   const tiles = ['https://server.arcgisonline.com', 'https://*.tile.openstreetmap.org', 'https://tile.openstreetmap.org'].concat(cfgHosts, extra);
-  const connect = ["'self'", 'https://photon.komoot.io', 'https://router.project-osrm.org', 'https://server.arcgisonline.com'].concat(cfgHosts, extra);
+  const connect = ["'self'", 'https://api.open-meteo.com', 'https://flood-api.open-meteo.com', 'https://photon.komoot.io', 'https://router.project-osrm.org', 'https://server.arcgisonline.com'].concat(cfgHosts, extra);
   const d = ["default-src 'self'", "script-src 'self' 'unsafe-inline' " + (process.env.GEAMS_CSP_EVAL === '1' ? "'unsafe-eval' " : '') + 'blob:', "style-src 'self' 'unsafe-inline'", 'img-src \'self\' data: blob: ' + tiles.join(' '), 'connect-src ' + connect.join(' ') + ' blob: data:', "font-src 'self' data:", "media-src 'self' blob: data:", "worker-src 'self' blob:", "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'self'", 'report-uri /api/csp-report'];
   return { name: mode === 'report' ? 'Content-Security-Policy-Report-Only' : 'Content-Security-Policy', value: d.join('; ') };
 }
@@ -321,7 +321,7 @@ function verifyToken(t) {
   if (p.r !== 'hq' && p.r !== 'civilian') { const ep = store['registry:authEpoch'] && store['registry:authEpoch'].value; if (ep && ep.at && p.iat < ep.at) return null; }   // HQ rotated every station-side token
   if (p.r === 'hq' && p.hr !== 'admin') { const u = hqUsers[p.u]; if (!u || (u.changed && u.changed > p.iat)) return null; p.hr = u.role || 'operator'; p.mc = u.mustChange ? 1 : 0; }
   if (p.r === 'officer' || p.r === 'fire' || p.r === 'ambulance') { const ua = (store['registry:unitAuth'] && store['registry:unitAuth'].value || {})[p.r + ':' + p.b]; if (ua && ((ua.changed && ua.changed > p.iat) || ua.disabled)) return null; }   // password changed or reset, or account disabled by its HQ: older sign-ins end
-  if (p.r === 'fire_hq' || p.r === 'ambulance_hq') { const a = (store[AGENCY_KEY] && store[AGENCY_KEY].value || {})[p.ak + ':' + p.u]; if (!a || a.disabled || (a.changed && a.changed > p.iat)) return null; }   // password changed or reset: older sign-ins end
+  if (p.r === 'fire_hq' || p.r === 'ambulance_hq' || p.r === 'nadmo_hq') { const a = (store[AGENCY_KEY] && store[AGENCY_KEY].value || {})[p.ak + ':' + p.u]; if (!a || a.disabled || (a.changed && a.changed > p.iat)) return null; }   // password changed or reset: older sign-ins end
   if (p.r === 'lcr') {
     const st = (store['registry:stations'] && store['registry:stations'].value || {})[p.s]; if (st && st.disabled) return null;
     const accts = commanderAccts(p.s);
@@ -456,7 +456,7 @@ function seedDefaultStations() {
  * Honest limit: a record is one shared map, so the server decides by ROLE (and, for a control room's own
  * roster, by station), not field by field. Officers, fire and ambulance crews are fenced to their own control room's
  * records: another area's incidents and roster answer 403 (checked by t_agency.js). */
-const AGENCY_ROLES = ['fire_hq', 'ambulance_hq'];
+const AGENCY_ROLES = ['fire_hq', 'ambulance_hq', 'nadmo_hq'];
 const ALL_R = ['hq', 'lcr', 'officer', 'fire', 'ambulance', 'civilian'];
 const RULES = [
   [/^ops:/, { r: 'server', w: 'server' }],   // special assignments: only the server touches them
@@ -469,6 +469,7 @@ const RULES = [
   [/^registry:officers$/, { r: ['hq', 'lcr', 'officer', 'fire', 'ambulance'], w: 'server' }],
   [/^registry:fire$/, { r: ['hq', 'lcr', 'officer', 'fire', 'ambulance', 'fire_hq'], w: 'server' }],
   [/^registry:ambulance$/, { r: ['hq', 'lcr', 'officer', 'fire', 'ambulance', 'ambulance_hq'], w: 'server' }],
+  [/^nadmo:/, { r: 'server', w: 'server' }],   // NADMO records are reached only through /api/nadmo/*
   [/^agency:fire:broadcast$/, { r: ['hq', 'lcr', 'fire', 'fire_hq'], w: 'server' }],
   [/^agency:ambulance:broadcast$/, { r: ['hq', 'lcr', 'ambulance', 'ambulance_hq'], w: 'server' }],
   [/^registry:civilians$/, { r: ['hq', 'lcr'], w: 'server' }],
@@ -1091,6 +1092,7 @@ function chatPost(kind, badge, from, by, text, readField) {
 }
 const chatOut = (t, side) => ({ items: t.items.slice(-100), unread: t.items.filter(m => m.from !== side && m.at > (side === 'hq' ? t.hqReadAt : t.crewReadAt)).length });
 const agencyOf = (ses) => ses && AGENCY_ROLES.includes(ses.role) ? ses.agency : null;   // 'fire' | 'ambulance' | null
+const nadmoApi = require('./geams-nadmo-api.js')({ json, readBody, sessionOf, kvGet, kvSet, bump, staffLog, clean: (...a) => clean(...a), crypto, AGENCY_KEY });
 const sha256hex = (x) => crypto.createHash('sha256').update(x).digest('hex');
 const clean = (v, n) => String(v == null ? '' : v).replace(/[<>]/g, '').trim().slice(0, n || 80);
 function scrubLegacyUnits() {            // move old browser-made hashes out of the readable lists
@@ -1152,7 +1154,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
-    if (p.startsWith('/api/') && !/^\/api\/(agency\/|kv\/|events$|ping$|health$|presence$|version$|clientlog$|csp-report$|lcr\/(crew\/bulk|unit\/reset|pending|approve)$)/.test(p)) {   // a fire or ambulance HQ token opens nothing outside its own endpoints
+    if (p.startsWith('/api/') && !/^\/api\/(agency\/|nadmo\/|kv\/|events$|ping$|health$|presence$|version$|clientlog$|csp-report$|lcr\/(crew\/bulk|unit\/reset|pending|approve)$)/.test(p)) {   // a fire or ambulance HQ token opens nothing outside its own endpoints
       const sg = sessionOf(req, true); if (sg && AGENCY_ROLES.includes(sg.role)) return json(res, 403, { error: 'This sign-in is for the ' + sg.agency + ' HQ screens only' });
     }
     if (p === '/api/health') return json(res, 200, { ok: true, version: 2, time: Date.now(), ...devices(), keys: Object.keys(store).length, saving: saveState.ok });
@@ -1445,7 +1447,7 @@ const server = http.createServer(async (req, res) => {
     }
     // ── Bulk setup: a control room (or HQ) adds many crew at once; each gets a one-time temporary password ──
     if (p === '/api/lcr/crew/bulk' && req.method === 'POST') {
-      const ses = sessionOf(req); if (!ses || !['lcr', 'hq', ...AGENCY_ROLES].includes(ses.role)) return json(res, 401, { error: 'Sign in as a control room or HQ' });
+      const ses = sessionOf(req); if (!ses || !['lcr', 'hq', ...AGENCY_ROLES.filter(r => r !== 'nadmo_hq')].includes(ses.role)) return json(res, 401, { error: 'Sign in as a control room or HQ' });
       if (!can(ses, 'officers.manage')) return json(res, 403, { error: 'Your role (' + roleLabel(ses) + ') does not include this' });
       if (ses.mc) return json(res, 403, { error: 'Choose your own password first' });
       const b = await readBody(req), kind = agencyOf(ses) || String(b.kind || ''), U = UNIT[kind]; if (!U) return json(res, 400, { error: 'Unknown account type' });
@@ -1494,7 +1496,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { ok: true, dryRun: dry, created: dry ? created.map(c => ({ ...c, passphrase: undefined })) : created, skipped, note: dry ? 'Preview only: nothing was created.' : 'These passphrases are shown ONCE. Print the sheet and hand each to the right commander.' });
     }
     if (p === '/api/lcr/unit/reset' && req.method === 'POST') {
-      const ses = sessionOf(req); if (!ses || !['lcr', 'hq', ...AGENCY_ROLES].includes(ses.role)) return json(res, 401, { error: 'Sign in as a control room or HQ' });
+      const ses = sessionOf(req); if (!ses || !['lcr', 'hq', ...AGENCY_ROLES.filter(r => r !== 'nadmo_hq')].includes(ses.role)) return json(res, 401, { error: 'Sign in as a control room or HQ' });
       if (!can(ses, 'officers.manage')) return json(res, 403, { error: 'Your role (' + roleLabel(ses) + ') does not include this' });
       if (ses.mc) return json(res, 403, { error: 'Choose your own password first' });
       const b = await readBody(req), kind = agencyOf(ses) || String(b.kind || ''), U = UNIT[kind]; if (!U) return json(res, 400, { error: 'Unknown account type' });
@@ -1768,18 +1770,20 @@ const server = http.createServer(async (req, res) => {
       const ses = sessionOf(req); if (!ses || ses.role !== 'hq') return json(res, 401, { error: 'HQ sign-in required' });
       if (ses.hqRole !== 'admin') return json(res, 403, { error: 'Only the HQ owner can manage Fire and Ambulance HQ accounts' });
       const map = Object.assign({}, kvGet(AGENCY_KEY, {}) || {});
-      if (req.method === 'GET') return json(res, 200, { accounts: Object.values(map).map(a => ({ kind: a.kind, username: a.username, name: a.name, disabled: !!a.disabled, mustChange: !!a.mustChange, created: a.created, lastLogin: a.lastLogin || null })).sort((x, y) => (x.kind + x.username).localeCompare(y.kind + y.username)) });
+      if (req.method === 'GET') return json(res, 200, { accounts: Object.values(map).map(a => ({ level: a.level, region: a.region, district: a.district, kind: a.kind, username: a.username, name: a.name, disabled: !!a.disabled, mustChange: !!a.mustChange, created: a.created, lastLogin: a.lastLogin || null })).sort((x, y) => (x.kind + x.username).localeCompare(y.kind + y.username)) });
       if (req.method === 'POST') {
         const b = await readBody(req), kind = String(b.kind || ''), act = String(b.action || 'create'), un = String(b.username || '').trim().toLowerCase(), id = kind + ':' + un;
-        if (!['fire', 'ambulance'].includes(kind)) return json(res, 400, { error: 'Choose Fire or Ambulance' });
+        if (!['fire', 'ambulance', 'nadmo'].includes(kind)) return json(res, 400, { error: 'Choose Fire, Ambulance or NADMO' });
         if (!/^[a-z0-9._-]{3,32}$/.test(un)) return json(res, 400, { error: 'Username: 3-32 letters, digits, dot, dash or underscore' });
         if (!bump('agm|' + ses.user, 40, 3600000)) return json(res, 429, { error: 'Too many changes. Try again later.' });
         if (act === 'create') {
           if (map[id]) return json(res, 409, { error: 'That username already exists for this agency' });
           const name = clean(b.name, 80); if (name.length < 2) return json(res, 400, { error: 'Enter the person\'s full name' });
-          if (Object.values(map).filter(a => a.kind === kind).length >= 30) return json(res, 400, { error: 'At most 30 HQ accounts per agency' });
+          const NREG = nadmoApi.REGIONS, lvl = kind === 'nadmo' ? String(b.level || 'national') : null, reg = kind === 'nadmo' ? String(b.region || '') : '', dst = kind === 'nadmo' ? clean(b.district, 60) : '';
+          if (kind === 'nadmo') { if (!['national', 'regional', 'district'].includes(lvl)) return json(res, 400, { error: 'Choose national, regional or district level' }); if (lvl !== 'national' && !NREG.includes(reg)) return json(res, 400, { error: 'Choose the region for this NADMO account' }); if (lvl === 'district' && dst.length < 2) return json(res, 400, { error: 'Enter the district for a district account' }); }
+          if (Object.values(map).filter(a => a.kind === kind).length >= (kind === 'nadmo' ? 600 : 30)) return json(res, 400, { error: 'Too many HQ accounts for this agency' });
           const pw = newPassphrase(), salt = crypto.randomBytes(16).toString('hex');
-          map[id] = { kind, username: un, name, salt, hash: pwHash(pw, salt), mustChange: true, created: Date.now(), changed: Date.now(), createdBy: ses.user };
+          map[id] = Object.assign({ kind, username: un, name, salt, hash: pwHash(pw, salt), mustChange: true, created: Date.now(), changed: Date.now(), createdBy: ses.user }, kind === 'nadmo' ? { level: lvl, region: lvl === 'national' ? '' : reg, district: lvl === 'district' ? dst : '' } : {});
           kvSet(AGENCY_KEY, map); staffLog(ses, 'agency.account_created', id, name);
           return json(res, 200, { ok: true, kind, username: un, name, password: pw, note: 'Shown once. Hand it to the person; they must choose their own password at first sign-in.' });
         }
@@ -1792,7 +1796,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/agency/login' && req.method === 'POST') {
       const b = await readBody(req), kind = String(b.kind || ''), un = String(b.username || '').trim().toLowerCase(), id = kind + ':' + un, k = clientIp(req) + '|agency|' + id;
-      if (!['fire', 'ambulance'].includes(kind)) return json(res, 400, { error: 'Unknown agency' });
+      if (!['fire', 'ambulance', 'nadmo'].includes(kind)) return json(res, 400, { error: 'Unknown agency' });
       const wait = lockedOut(k); if (wait) return json(res, 429, { error: 'Too many failed attempts. Try again in ' + Math.ceil(wait / 60) + ' min.' });
       const map = kvGet(AGENCY_KEY, {}) || {}, a = map[id];
       const ok = a && eq(pwHash(String(b.password || ''), a.salt), a.hash); if (!a) pwHash(String(b.password || ''), OWNER_SALT);
@@ -1813,8 +1817,10 @@ const server = http.createServer(async (req, res) => {
       staffLog(ses, 'agency.password_changed', id, '');
       return json(res, 200, { ok: true, token: issue(res, req, { r: ses.agency + '_hq', ak: ses.agency, u: ses.user, cn: a.name }, SESSION_MS) });
     }
+    if (await nadmoApi.handle(req, res, p)) return;
     if (p.startsWith('/api/agency/')) {
       const ses = sessionOf(req, req.method === 'GET'); if (!ses || !AGENCY_ROLES.includes(ses.role)) return json(res, 401, { error: 'Sign in to the Fire or Ambulance HQ' });
+      if (ses.agency === 'nadmo') return json(res, 403, { error: 'NADMO uses its own screens' });
       if (ses.mc) return json(res, 403, { error: 'Choose your own password first' });
       const kind = ses.agency, U = UNIT[kind], KEY = (sid) => kind + ':' + sid + ':incidents', label = kind === 'fire' ? 'Fire' : 'Ambulance';
       const incs = () => { const out = []; for (const k of Object.keys(store)) { const m = /^(fire|ambulance):([^:]+):incidents$/.exec(k); if (!m || m[1] !== kind || !isObj(store[k].value)) continue; for (const [id, r] of Object.entries(store[k].value)) if (isObj(r) && !r.drill && !r.reassignedTo) out.push({ sid: m[2], id, r }); } return out; };
@@ -2425,14 +2431,14 @@ const server = http.createServer(async (req, res) => {
     }
     // ── Crew approvals: a control room approves its own crews, HQ can approve any ──
     if (p === '/api/lcr/pending' && req.method === 'GET') {
-      const ses = sessionOf(req); if (!ses || !['lcr', 'hq', ...AGENCY_ROLES].includes(ses.role)) return json(res, 401, { error: 'Sign in as a control room or HQ' });
+      const ses = sessionOf(req); if (!ses || !['lcr', 'hq', ...AGENCY_ROLES.filter(r => r !== 'nadmo_hq')].includes(ses.role)) return json(res, 401, { error: 'Sign in as a control room or HQ' });
       if (!can(ses, 'officers.manage')) return json(res, 403, { error: 'Your role (' + roleLabel(ses) + ') does not include this' });
       if (ses.mc) return json(res, 403, { error: 'Choose your own password first' });
       const list = Object.values(kvGet(UNIT_PENDING, {})).filter(x => ses.role === 'hq' || (agencyOf(ses) ? x.kind === agencyOf(ses) : (x.kind === 'officer' && x.cred.lcrId === ses.sid))).map(x => ({ kind: x.kind, badge: x.cred.badge, name: x.cred.name, rank: x.cred.rank, phone: x.cred.phone, vehicle: x.cred.vehicle, lcrId: x.cred.lcrId, requestedAt: x.requestedAt }));
       return json(res, 200, { pending: list });
     }
     if (p === '/api/lcr/approve' && req.method === 'POST') {
-      const ses = sessionOf(req); if (!ses || !['lcr', 'hq', ...AGENCY_ROLES].includes(ses.role)) return json(res, 401, { error: 'Sign in as a control room or HQ' });
+      const ses = sessionOf(req); if (!ses || !['lcr', 'hq', ...AGENCY_ROLES.filter(r => r !== 'nadmo_hq')].includes(ses.role)) return json(res, 401, { error: 'Sign in as a control room or HQ' });
       if (!can(ses, 'officers.manage')) return json(res, 403, { error: 'Your role (' + roleLabel(ses) + ') does not include this' });
       if (ses.mc) return json(res, 403, { error: 'Choose your own password first' });
       const b = await readBody(req), id = (agencyOf(ses) || String(b.kind)) + ':' + String(b.badge), pend = Object.assign({}, kvGet(UNIT_PENDING, {})), x = pend[id];

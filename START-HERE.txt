@@ -37,3 +37,5 @@ PILOT-SUPPORT ADDITIONS: app error reports and update banner, staff action log, 
 ALSO: Content-Security-Policy on all app pages (see section J of the checklist) and checksums for bundled libraries (vendor/CHECKSUMS.txt, tests/t_vendor.js).
 
 PILOT READINESS ROUND: unanswered-alert warnings, pilot banner + pause switch, honest sent/not-sent, crash-safe saving, deployment kit (deploy/DEPLOY.md), bulk setup, HQ pilot report. See section L of GEAMS-DEPLOY-CHECKLIST.txt. NEW SETTINGS: GEAMS_BIND, GEAMS_TRUST_PROXY, GEAMS_PILOT_LABEL, GEAMS_ESCALATE_*, GEAMS_CSP_EVAL.
+
+NEW: NADMO module. Open geams-nadmo.html. Read NADMO-NOTES.txt (accounts by national/regional/district level, what it does, limits).
