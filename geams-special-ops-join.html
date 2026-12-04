@@ -7,6 +7,7 @@
 <title>GEAMS Special Assignment: invited officials</title>
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <script src="vendor/leaflet/leaflet.js"></script>
+<script src="vendor/geams-signin-area.js"></script>
 <style>
 :root{--bg:#0b1220;--panel:#111b2e;--line:#22304d;--tx:#e6edf7;--mut:#8da2c0}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif}
@@ -24,7 +25,8 @@ button{cursor:pointer;background:#2563eb;border-color:#2563eb;color:#fff;font-we
     <p class="note">For commanders and officials invited to one assignment. Enter the one-time invite code you were given. It works once and only for that assignment. You will see the live map, chat and marks, and can take part in the chat and add marks.</p>
     <label class="note" for="code">Invite code</label><input id="code" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX">
     <label class="note" for="nm">Your name and rank</label><input id="nm" maxlength="60" autocomplete="name" placeholder="e.g. Chief Supt. Ama Owusu">
-    <div class="err" id="err" role="alert"></div>
+    <div id="sa"></div>
+<div class="err" id="err" role="alert"></div>
     <button id="go">Join</button>
   </div>
   <div id="app" class="hide"><div id="bar" class="note" style="margin-bottom:6px"></div><div id="panel"></div></div>
@@ -37,7 +39,8 @@ const $=id=>document.getElementById(id);let token='';
 const sv=(k,v)=>{try{v==null?sessionStorage.removeItem(k):sessionStorage.setItem(k,v)}catch(e){}},ld=k=>{try{return sessionStorage.getItem(k)}catch(e){return null}};
 function start(who){$('login').classList.add('hide');$('app').classList.remove('hide');$('bar').textContent='Signed in as '+who+'. Close this page to leave. Your session ends on its own after 12 hours.';
  GeamsOps.mount($('panel'),{role:'official',token:()=>token,base:''});}
-$('go').onclick=async()=>{$('err').textContent='';try{const r=await fetch('/api/ops/official/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:$('code').value,name:$('nm').value})});const j=await r.json();if(!r.ok)throw new Error(j.error||('Error '+r.status));token=j.token;sv('geams-opo-token',token);sv('geams-opo-who',j.official.name);start(j.official.name)}catch(e){$('err').textContent=e.message}};
+const SA=GeamsSigninArea.mount($('sa'));
+$('go').onclick=async()=>{$('err').textContent='';const sae=SA.error();if(sae){$('err').textContent=sae;return}try{const r=await fetch('/api/ops/official/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({code:$('code').value,name:$('nm').value},SA.get()))});const j=await r.json();if(!r.ok)throw new Error(j.error||('Error '+r.status));token=j.token;sv('geams-opo-token',token);sv('geams-opo-who',j.official.name);start(j.official.name)}catch(e){$('err').textContent=e.message}};
 (async()=>{const t=ld('geams-opo-token');if(!t)return;token=t;try{const r=await fetch('/api/ops/list',{headers:{Authorization:'Bearer '+t}});if(!r.ok)throw 0;start(ld('geams-opo-who')||'official')}catch(e){token='';sv('geams-opo-token',null)}})();
 })();
 </script>

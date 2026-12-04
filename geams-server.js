@@ -115,6 +115,19 @@ function injectBuild(file, buf) {
 
 /* Staff action log: who changed what and when. It records field names and status words, never names, phones or locations. */
 const STAFF_ROLES = ['hq', 'lcr', 'officer', 'fire', 'ambulance'];
+/* Where a commander says they are signing in from: level, region, district. Required at every commander sign-in unless GEAMS_SIGNIN_AREA=0 (for old test scripts). */
+const AREA_REQ = process.env.GEAMS_SIGNIN_AREA !== '0';
+function signinArea(b, fixedLevel) {
+  const nz = (v) => String(v || '').trim().toLowerCase().replace(/\s+/g, ' '), R = nadmoApi.REGIONS;
+  const lvl = fixedLevel || nz(b && b.level);
+  if (!['national', 'regional', 'district'].includes(lvl)) return { error: 'Choose the level you are signing in from: national, regional or district.' };
+  let region = '', district = '';
+  if (lvl !== 'national') { region = R.find(r => nz(r) === nz(b.region)) || ''; if (!region) return { error: 'Choose the region you are signing in from.' }; }
+  if (lvl === 'district') { district = clean(b.district, 60); if (district.length < 2) return { error: 'Enter the district or municipality you are signing in from.' }; }
+  return { level: lvl, region, district };
+}
+const sameArea = (x, y) => { const nz = (v) => String(v || '').trim().toLowerCase().replace(/\s+/g, ' '); return x.level === y.level && nz(x.region) === nz(y.region) && nz(x.district) === nz(y.district); };
+const areaText = (a) => a ? (a.level === 'national' ? 'national' : a.level === 'regional' ? a.region + ' region' : a.district + ', ' + a.region) : '';
 const whoOf = (ses) => ses ? (ses.role + ':' + (ses.cu || ses.u || ses.user || ses.badge || '?')) : 'system';
 function staffLog(ses, action, ref, detail, station) {
   try { const lg = kvGet('registry:staffLog', []).slice(-2999); lg.push({ at: Date.now(), by: whoOf(ses), role: ses && ses.role, station: station || (ses && (ses.sid || ses.lcr)) || null, action, ref: ref ? String(ref).slice(0, 60) : null, detail: detail ? String(detail).slice(0, 200) : '' }); kvSet('registry:staffLog', lg); } catch (e) {}
@@ -277,7 +290,8 @@ const HQ_ROLES = {
   admin: HQ_ALL, supervisor: HQ_ALL, operator: HQ_ALL,
   duty: ['overview', 'incidents', 'stations', 'officers', 'broadcast', 'tactical', 'specialops'],
   analyst: ['analytics'],   // counts only: no incident records, no replay
-  auditor: ['overview', 'incidents', 'analytics', 'replay', 'security']
+  auditor: ['overview', 'incidents', 'analytics', 'replay', 'security'],
+  specops: ['overview', 'specialops']   // Special Operations commander: sees the special-assignment screens and may approve reopening, nothing else
 };
 const LCR_ALL = ['dashboard', 'incidents', 'dispatch', 'comms', 'specialops', 'officers', 'officers.manage', 'evidence', 'replay', 'backup', 'reports', 'analytics', 'settings', 'import'];
 const LCR_ROLES = {
@@ -286,7 +300,7 @@ const LCR_ROLES = {
   dispatcher: ['dashboard', 'incidents', 'dispatch', 'comms', 'specialops', 'officers', 'evidence'],
   records: ['dashboard', 'incidents', 'evidence', 'replay', 'reports', 'analytics']
 };
-const HQ_ROLE_LIST = ['supervisor', 'duty', 'analyst', 'auditor'], LCR_ROLE_LIST = ['commander', 'supervisor', 'dispatcher', 'records'];
+const HQ_ROLE_LIST = ['supervisor', 'duty', 'analyst', 'auditor', 'specops'], LCR_ROLE_LIST = ['commander', 'supervisor', 'dispatcher', 'records'];
 // permissions a signed-in HQ or control-room session has; any other kind of session is not limited here
 function permsOf(ses) {
   if (!ses) return [];
@@ -337,7 +351,7 @@ function rawToken(req, allowCookie) {
 }
 function sessionOf(req, allowCookie) {
   const p = verifyToken(rawToken(req, allowCookie)); if (!p) return null;
-  return { dev: p.d, role: p.r, user: p.u, cmd: p.cu ? { user: p.cu, name: p.cn, rank: p.cr, role: p.cl || 'commander' } : null, hqRole: p.hr, sid: p.s, lcr: p.l, badge: p.b, id: p.i, phone: p.p, verified: !!p.v, jti: p.jti, agency: p.ak, mc: !!p.mc, name: p.cn, oa: p.oa, om: p.om, oo: p.oo };
+  return { dev: p.d, role: p.r, user: p.u, cmd: p.cu ? { user: p.cu, name: p.cn, rank: p.cr, role: p.cl || 'commander' } : null, hqRole: p.hr, sid: p.s, lcr: p.l, badge: p.b, id: p.i, phone: p.p, verified: !!p.v, jti: p.jti, agency: p.ak, mc: !!p.mc, name: p.cn, oa: p.oa, om: p.om, oo: p.oo, area: p.ar || null };
 }
 function issue(res, req, payload, ms) {
   const t = signToken(payload, ms);
@@ -469,6 +483,7 @@ const RULES = [
   [/^registry:officers$/, { r: ['hq', 'lcr', 'officer', 'fire', 'ambulance'], w: 'server' }],
   [/^registry:fire$/, { r: ['hq', 'lcr', 'officer', 'fire', 'ambulance', 'fire_hq'], w: 'server' }],
   [/^registry:ambulance$/, { r: ['hq', 'lcr', 'officer', 'fire', 'ambulance', 'ambulance_hq'], w: 'server' }],
+  [/^registry:(mfa|agencyInbox)$/, { r: 'server', w: 'server' }],   // authenticator secrets and the cross-agency request inbox are reached only through their own calls
   [/^nadmo:/, { r: 'server', w: 'server' }],   // NADMO records are reached only through /api/nadmo/*
   [/^agency:fire:broadcast$/, { r: ['hq', 'lcr', 'fire', 'fire_hq'], w: 'server' }],
   [/^agency:ambulance:broadcast$/, { r: ['hq', 'lcr', 'ambulance', 'ambulance_hq'], w: 'server' }],
@@ -1092,7 +1107,17 @@ function chatPost(kind, badge, from, by, text, readField) {
 }
 const chatOut = (t, side) => ({ items: t.items.slice(-100), unread: t.items.filter(m => m.from !== side && m.at > (side === 'hq' ? t.hqReadAt : t.crewReadAt)).length });
 const agencyOf = (ses) => ses && AGENCY_ROLES.includes(ses.role) ? ses.agency : null;   // 'fire' | 'ambulance' | null
-const nadmoApi = require('./geams-nadmo-api.js')({ json, readBody, sessionOf, kvGet, kvSet, bump, staffLog, clean: (...a) => clean(...a), crypto, AGENCY_KEY });
+const nadmoApi = require('./geams-nadmo-api.js')({ json, readBody, sessionOf, kvGet, kvSet, bump, staffLog, clean: (...a) => clean(...a), crypto, AGENCY_KEY, pwHash, newPassphrase });
+/* Two-step sign-in with an authenticator app (optional, per person). The secret lives in registry:mfa; a code can be used only once. */
+const totp = require('./geams-totp.js'), MFA_KEY = 'registry:mfa';
+function mfaCheck(key, otp) {   // 'none' (not turned on) | 'need' (no code sent) | 'bad' | 'ok'
+  const m = (kvGet(MFA_KEY, {}) || {})[key]; if (!m || !m.enabled) return 'none';
+  if (!otp) return 'need'; const lk = 'mfa|' + key; if (lockedOut(lk)) return 'locked';
+  const st = totp.verify(m.secret, otp, m.last); if (!st) { noteFail(lk); return 'bad'; }
+  fails.delete(lk); const all = Object.assign({}, kvGet(MFA_KEY, {}) || {}); all[key] = Object.assign({}, m, { last: st }); kvSet(MFA_KEY, all); return 'ok';
+}
+const mfaReply = (res, r) => r === 'need' ? json(res, 401, { error: 'Enter the 6-digit code from your authenticator app.', mfa: true }) : r === 'locked' ? json(res, 429, { error: 'Too many wrong codes. Try again in a few minutes.' }) : json(res, 401, { error: 'That code is not right, or it was already used. Wait for the next code.', mfa: true });
+setInterval(() => { try { nadmoApi.purgeChat(); } catch (e) {} }, 3600000).unref();
 const sha256hex = (x) => crypto.createHash('sha256').update(x).digest('hex');
 const clean = (v, n) => String(v == null ? '' : v).replace(/[<>]/g, '').trim().slice(0, n || 80);
 function scrubLegacyUnits() {            // move old browser-made hashes out of the readable lists
@@ -1154,7 +1179,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
-    if (p.startsWith('/api/') && !/^\/api\/(agency\/|nadmo\/|kv\/|events$|ping$|health$|presence$|version$|clientlog$|csp-report$|lcr\/(crew\/bulk|unit\/reset|pending|approve)$)/.test(p)) {   // a fire or ambulance HQ token opens nothing outside its own endpoints
+    if (p.startsWith('/api/') && !/^\/api\/(agency\/|nadmo\/|mfa\/(status|setup|enable|disable)$|kv\/|events$|ping$|health$|presence$|version$|clientlog$|csp-report$|lcr\/(crew\/bulk|unit\/reset|pending|approve)$)/.test(p)) {   // a fire or ambulance HQ token opens nothing outside its own endpoints
       const sg = sessionOf(req, true); if (sg && AGENCY_ROLES.includes(sg.role)) return json(res, 403, { error: 'This sign-in is for the ' + sg.agency + ' HQ screens only' });
     }
     if (p === '/api/health') return json(res, 200, { ok: true, version: 2, time: Date.now(), ...devices(), keys: Object.keys(store).length, saving: saveState.ok });
@@ -1256,7 +1281,10 @@ const server = http.createServer(async (req, res) => {
       const who = checkLogin(b.username, b.password);
       if (!who) { noteFail(k); return json(res, 401, { error: 'Wrong username or password' }); }
       fails.delete(k);
-      return json(res, 200, { token: issue(res, req, { r: 'hq', u: who.user, hr: who.role }, SESSION_MS), user: who.user, role: who.role, perms: (hqUsers[who.user] && hqUsers[who.user].mustChange) ? [] : (HQ_ROLES[who.role] || []), mustChange: !!(hqUsers[who.user] && hqUsers[who.user].mustChange), expires: Date.now() + SESSION_MS });
+      let har = null; if (AREA_REQ || b.level) { har = signinArea(b); if (har.error) return json(res, 400, { error: har.error }); staffLog({ role: 'hq', user: who.user }, 'signin.area', who.user, areaText(har)); }
+      { const mr = mfaCheck('hq:' + who.user, b.otp); if (mr !== 'none' && mr !== 'ok') return mfaReply(res, mr); }
+      { const uo = hqUsers[who.user] && hqUsers[who.user].office; if (uo && (!har || !sameArea(har, uo))) return json(res, 403, { error: 'This account belongs to the ' + areaText(uo) + ' office. Choose that level, region and district, or ask the HQ owner to correct the account.' }); }
+      return json(res, 200, { token: issue(res, req, { r: 'hq', u: who.user, hr: who.role, ar: har ? { level: har.level, region: har.region, district: har.district } : undefined }, SESSION_MS), area: har, user: who.user, role: who.role, perms: (hqUsers[who.user] && hqUsers[who.user].mustChange) ? [] : (HQ_ROLES[who.role] || []), mustChange: !!(hqUsers[who.user] && hqUsers[who.user].mustChange), expires: Date.now() + SESSION_MS });
     }
     if (p === '/api/hq/me' && req.method === 'GET') { const s = sessionOf(req); return s && s.role === 'hq' ? json(res, 200, { user: s.user, role: s.hqRole, perms: permsOf(s), mustChange: !!s.mc }) : json(res, 401, { error: 'Not signed in' }); }
     if (p === '/api/hq/password' && req.method === 'POST') {   // an HQ operator sets their own password (the owner's is set on the server)
@@ -1275,7 +1303,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/hq/users') {
       const s = sessionOf(req); if (!s || s.role !== 'hq') return json(res, 401, { error: 'Not signed in' });
       if (s.hqRole !== 'admin') return json(res, 403, { error: 'Only the HQ owner can manage operators' });
-      if (req.method === 'GET') return json(res, 200, { owner: OWNER, ownerPasswordFromEnv: !ownerGenerated, roles: HQ_ROLE_LIST, users: Object.entries(hqUsers).map(([u, v]) => ({ username: u, role: v.role, created: v.created })) });
+      if (req.method === 'GET') return json(res, 200, { owner: OWNER, ownerPasswordFromEnv: !ownerGenerated, roles: HQ_ROLE_LIST, users: Object.entries(hqUsers).map(([u, v]) => ({ username: u, role: v.role, created: v.created, office: v.office || null })) });
       if (req.method === 'POST') {
         const b = await readBody(req), name = String(b.username || '').trim().toLowerCase();
         if (b.remove) { delete hqUsers[name]; saveUsers(); return json(res, 200, { ok: true }); }
@@ -1287,10 +1315,12 @@ const server = http.createServer(async (req, res) => {
           if (!hqUsers[name]) return json(res, 404, { error: 'No such operator' }); if (!wantRole) return json(res, 400, { error: 'Choose a role' });
           hqUsers[name].role = wantRole; saveUsers(); staffLog(s, 'hq.role', name, wantRole, ''); return json(res, 200, { ok: true });
         }
+        let office = null; if (b.level) { const ar = signinArea(b); if (ar.error) return json(res, 400, { error: ar.error.replace('signing in from', 'this operator belongs to') }); office = { level: ar.level, region: ar.region, district: ar.district }; }
+        if (b.setOffice) { if (!hqUsers[name]) return json(res, 404, { error: 'No such operator' }); if (office) hqUsers[name].office = office; else delete hqUsers[name].office; saveUsers(); staffLog(s, 'hq.office', name, office ? areaText(office) : 'no office'); return json(res, 200, { ok: true }); }
         if (String(b.password || '').length < 10) return json(res, 400, { error: 'Password must be at least 10 characters' });
-        const salt = crypto.randomBytes(16).toString('hex'), keep = hqUsers[name] && hqUsers[name].role;
+        const salt = crypto.randomBytes(16).toString('hex'), keep = hqUsers[name] && hqUsers[name].role, keepOffice = hqUsers[name] && hqUsers[name].office;
         // a new account without a stated role gets the narrowest one (duty); a new password on an existing account keeps its role
-        hqUsers[name] = { salt, hash: pwHash(b.password, salt), role: wantRole || keep || 'duty', created: Date.now(), changed: Date.now(), mustChange: !!b.mustChange }; saveUsers();
+        hqUsers[name] = { salt, hash: pwHash(b.password, salt), role: wantRole || keep || 'duty', created: Date.now(), changed: Date.now(), mustChange: !!b.mustChange }; { const o2 = office || keepOffice; if (o2) hqUsers[name].office = o2; } saveUsers();
         staffLog(s, 'hq.operator', name, hqUsers[name].role, '');
         return json(res, 200, { ok: true, role: hqUsers[name].role });
       }
@@ -1323,8 +1353,15 @@ const server = http.createServer(async (req, res) => {
         if (!cuser || !cin.password) { noteFail(k); return json(res, 401, { error: 'Enter your commander username and password' }); }
         const ca = accts[cuser];
         if (!ca || ca.disabled || !eq(pwHash(String(cin.password), ca.salt), ca.hash)) { noteFail(k); return json(res, 401, { error: 'Incorrect commander username or password' }); }
+        let lar = null;   // a control-room commander says which district they are signing in from; it must be the control room's own region and town
+        if (AREA_REQ || cin.region || cin.district) {
+          lar = signinArea(cin, 'district'); if (lar.error) return json(res, 400, { error: lar.error });
+          const nzs = (v) => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+          if ((st.region && nzs(st.region) !== nzs(lar.region)) || (st.town && nzs(st.town) !== nzs(lar.district))) return json(res, 403, { error: 'The region or district you entered is not the one this control room serves. Check it, or ask the national HQ.' });
+          staffLog({ role: 'lcr', cu: cuser, sid: id }, 'signin.area', cuser, areaText(lar), id);
+        }
         fails.delete(k); console.log('commander sign-in: ' + cuser + ' at ' + id);
-        return json(res, 200, { ok: true, token: issue(res, req, { r: 'lcr', s: id, u: cuser, cu: cuser, cn: ca.name, cr: ca.rank }, SESSION_MS), commander: { user: cuser, name: ca.name, rank: ca.rank, phone: ca.phone || '', role: ca.role || 'commander', perms: ca.mustChange ? [] : (LCR_ROLES[ca.role || 'commander'] || []), mustChange: !!ca.mustChange } });
+        return json(res, 200, { ok: true, area: lar, token: issue(res, req, { r: 'lcr', s: id, u: cuser, cu: cuser, cn: ca.name, cr: ca.rank, ar: lar || undefined }, SESSION_MS), commander: { user: cuser, name: ca.name, rank: ca.rank, phone: ca.phone || '', role: ca.role || 'commander', perms: ca.mustChange ? [] : (LCR_ROLES[ca.role || 'commander'] || []), mustChange: !!ca.mustChange } });
       }
       fails.delete(k);
       return json(res, 200, { ok: true, token: issue(res, req, { r: 'lcr', s: id, u: id }, SESSION_MS), commander: null });
@@ -1530,7 +1567,7 @@ const server = http.createServer(async (req, res) => {
         if (ses.role === 'ops') return ses.oa === a.id && a.members && a.members[ses.om] && !a.members[ses.om].removed ? 'officer' : null;
         return null;
       };
-      const isCmdr = (ses, a) => ses.role === 'hq' ? (isInit(ses, a) || ses.hqRole === 'admin' || ses.hqRole === 'supervisor') : ses.role === 'lcr' ? (!ses.cmd || ses.cmd.role === 'commander') : ses.role === 'opo' ? !!(ofOf(a, ses) || {}).commander : false;
+      const isCmdr = (ses, a) => ses.role === 'hq' ? (isInit(ses, a) || ses.hqRole === 'admin' || ses.hqRole === 'supervisor' || ses.hqRole === 'specops') : ses.role === 'lcr' ? (!ses.cmd || ses.cmd.role === 'commander') : ses.role === 'opo' ? !!(ofOf(a, ses) || {}).commander : false;
       const idOf = (ses, a) => {
         if (ses.role === 'hq') return { id: 'hq:' + ses.user, name: ses.user, label: 'HQ' };
         if (ses.role === 'lcr') return { id: 'lcr:' + ses.sid + ':' + (ses.cmd ? ses.cmd.user : (ses.name || 'station')), name: ses.name || 'Control room', label: stName(ses.sid) };
@@ -1583,7 +1620,8 @@ const server = http.createServer(async (req, res) => {
         for (const a of Object.values(all)) if (a.status === 'active') for (const i of Object.values(a.invites || {})) if (i.kind === 'official' && !i.used && i.exp > Date.now() && eq(i.hash, h)) hit = { a, i };
         if (!hit) { noteFail(k); return json(res, 401, { error: 'That invite code is not right, was already used, or has expired.' }); }
         const nm2 = nm || hit.i.name; if (nm2.length < 2) return json(res, 400, { error: 'Enter your name' });
-        fails.delete(k); const oid = 'o' + crypto.randomBytes(3).toString('hex'), a2 = Object.assign({}, hit.a, { invites: Object.assign({}, hit.a.invites, { [hit.i.id]: Object.assign({}, hit.i, { used: true, usedAt: Date.now(), usedBy: nm2 }) }), officials: Object.assign({}, hit.a.officials, { [oid]: { id: oid, name: nm2, commander: !!hit.i.commander, joinedAt: Date.now() } }) }); save(all, a2); evt(a2.id, { type: 'official_joined', name: nm2, commander: !!hit.i.commander });
+        let oar = null; if (AREA_REQ || b.level) { oar = signinArea(b); if (oar.error) return json(res, 400, { error: oar.error }); }
+        fails.delete(k); const oid = 'o' + crypto.randomBytes(3).toString('hex'), a2 = Object.assign({}, hit.a, { invites: Object.assign({}, hit.a.invites, { [hit.i.id]: Object.assign({}, hit.i, { used: true, usedAt: Date.now(), usedBy: nm2 }) }), officials: Object.assign({}, hit.a.officials, { [oid]: { id: oid, name: nm2, commander: !!hit.i.commander, joinedAt: Date.now(), from: oar ? areaText(oar) : '' } }) }); save(all, a2); evt(a2.id, { type: 'official_joined', name: nm2, commander: !!hit.i.commander, from: oar ? areaText(oar) : '' });
         return json(res, 200, { token: issue(res, req, { r: 'opo', oa: a2.id, oo: oid, u: 'opo-' + oid, cn: nm2 }, 12 * 3600 * 1000), assignment: { id: a2.id, name: a2.name }, official: { id: oid, name: nm2, commander: !!hit.i.commander } });
       }
       const ses = sessionOf(req, req.method === 'GET'); if (!ses) return json(res, 401, { error: 'Sign in required' });
@@ -1766,11 +1804,38 @@ const server = http.createServer(async (req, res) => {
     // Each agency has its own national HQ. Control rooms (LCRs) still receive every alert and forward it to the nearest fire or
     // ambulance station; the agency HQ then sees that forwarded copy live, can move it to another station, message its crews,
     // run its people and pull its own reports. It never reads police incident records.
+    if (p.startsWith('/api/mfa/') && ['/api/mfa/status', '/api/mfa/setup', '/api/mfa/enable', '/api/mfa/disable'].includes(p)) {      // each person turns their own authenticator on or off
+      const ses = sessionOf(req, req.method === 'GET'); if (!ses || !(ses.role === 'hq' || AGENCY_ROLES.includes(ses.role))) return json(res, 401, { error: 'Sign in first' }); if (ses.mc) return json(res, 403, { error: 'Choose your own password first' });
+      const key = ses.role === 'hq' ? 'hq:' + ses.user : 'agency:' + ses.agency + ':' + ses.user, all = Object.assign({}, kvGet(MFA_KEY, {}) || {}), m = all[key];
+      if (p === '/api/mfa/status') return json(res, 200, { enabled: !!(m && m.enabled) });
+      if (req.method !== 'POST') return json(res, 405, { error: 'POST only' }); const b = await readBody(req);
+      if (!bump('mfa|' + ses.user, 20, 900000)) return json(res, 429, { error: 'Too many attempts. Try again later.' });
+      if (p === '/api/mfa/setup') { if (m && m.enabled) return json(res, 409, { error: 'Already on. Turn it off first to set up a new phone.' }); const sec = totp.newSecret(); all[key] = { pending: sec }; kvSet(MFA_KEY, all); return json(res, 200, { secret: sec, uri: totp.uri(sec, ses.user, 'GEAMS'), note: 'Add this key to an authenticator app (Google Authenticator, Microsoft Authenticator, Authy, 2FAS), then enter the 6-digit code to turn it on.' }); }
+      if (p === '/api/mfa/enable') { if (!m || !m.pending) return json(res, 400, { error: 'Start the setup first' }); const st = totp.verify(m.pending, b.code, 0); if (!st) return json(res, 400, { error: 'That code is not right. Check the phone clock and try the next code.' }); all[key] = { secret: m.pending, enabled: true, last: st, since: Date.now() }; kvSet(MFA_KEY, all); staffLog(ses, 'mfa.enabled', key, ''); return json(res, 200, { ok: true }); }
+      if (p === '/api/mfa/disable') { if (!m || !m.enabled) return json(res, 400, { error: 'It is not on' }); if (!totp.verify(m.secret, b.code, m.last)) return json(res, 400, { error: 'Enter a current code to turn it off' }); delete all[key]; kvSet(MFA_KEY, all); staffLog(ses, 'mfa.disabled', key, ''); return json(res, 200, { ok: true }); }
+    }
+    if (p === '/api/hq/mfa/reset' && req.method === 'POST') {          // lost phone: the HQ owner clears someone's authenticator (NADMO commanders can do it for accounts below them)
+      const ses = sessionOf(req); if (!ses || ses.role !== 'hq' || ses.hqRole !== 'admin') return json(res, 403, { error: 'Only the HQ owner can do this' });
+      const b = await readBody(req), key = String(b.key || ''), all = Object.assign({}, kvGet(MFA_KEY, {}) || {}); if (!all[key]) return json(res, 404, { error: 'That account has no authenticator set up' }); delete all[key]; kvSet(MFA_KEY, all); staffLog(ses, 'mfa.reset', key, ''); return json(res, 200, { ok: true });
+    }
+    if (p === '/api/hq/inbox') {          // Police HQ: support requests NADMO sent to the Police, limited to this HQ sign-in's office
+      const ses = sessionOf(req, req.method === 'GET'); if (!ses || ses.role !== 'hq') return json(res, 401, { error: 'HQ sign-in required' }); if (ses.mc) return json(res, 403, { error: 'Choose your own password first' });
+      if (!can(ses, 'overview')) return json(res, 403, { error: 'Your HQ role cannot see these requests' });
+      const scope = ses.area || (ses.hqRole === 'admin' ? { level: 'national', region: '', district: '' } : null); if (!scope) return json(res, 403, { error: 'Sign in again and choose your office' });
+      if (req.method === 'GET') return json(res, 200, { items: nadmoApi.inbox.list('police', scope), office: areaText(scope) });
+      if (req.method === 'POST') { const b = await readBody(req); if (!can(ses, 'incidents') && !can(ses, 'broadcast')) return json(res, 403, { error: 'Your HQ role can read these requests but not answer them' }); const r = nadmoApi.inbox.respond('police', String(b.id || ''), String(b.state || ''), b.note, ses.user, scope); if (r.error) return json(res, r.code, { error: r.error }); staffLog(ses, 'hq.nadmo_request', r.item.id, r.item.state); return json(res, 200, { ok: true, item: r.item }); }
+      return json(res, 405, { error: 'GET or POST only' });
+    }
+    if (p === '/api/hq/nadmo/audit' && req.method === 'GET') {          // the HQ owner can read NADMO's audit trail
+      const ses = sessionOf(req); if (!ses || ses.role !== 'hq' || ses.hqRole !== 'admin') return json(res, 403, { error: 'Only the HQ owner can read the NADMO audit trail' });
+      const u2 = new URL(req.url, 'http://x'), act = String(u2.searchParams.get('action') || '').toLowerCase(), lim = Math.min(+u2.searchParams.get('limit') || 300, 1000);
+      const list = nadmoApi.audit().filter(e => !act || String(e.action).toLowerCase().includes(act)); return json(res, 200, { total: list.length, items: list.slice(-lim).reverse() });
+    }
     if (p === '/api/hq/agency') {          // the national HQ owner creates, resets, disables and re-enables agency HQ accounts
       const ses = sessionOf(req); if (!ses || ses.role !== 'hq') return json(res, 401, { error: 'HQ sign-in required' });
       if (ses.hqRole !== 'admin') return json(res, 403, { error: 'Only the HQ owner can manage Fire and Ambulance HQ accounts' });
       const map = Object.assign({}, kvGet(AGENCY_KEY, {}) || {});
-      if (req.method === 'GET') return json(res, 200, { accounts: Object.values(map).map(a => ({ level: a.level, region: a.region, district: a.district, kind: a.kind, username: a.username, name: a.name, disabled: !!a.disabled, mustChange: !!a.mustChange, created: a.created, lastLogin: a.lastLogin || null })).sort((x, y) => (x.kind + x.username).localeCompare(y.kind + y.username)) });
+      if (req.method === 'GET') return json(res, 200, { accounts: Object.values(map).map(a => ({ role: a.kind === 'nadmo' ? (['viewer', 'officer', 'commander'].includes(a.role) ? a.role : 'commander') : undefined, level: a.level, region: a.region, district: a.district, kind: a.kind, username: a.username, name: a.name, disabled: !!a.disabled, mustChange: !!a.mustChange, created: a.created, lastLogin: a.lastLogin || null })).sort((x, y) => (x.kind + x.username).localeCompare(y.kind + y.username)) });
       if (req.method === 'POST') {
         const b = await readBody(req), kind = String(b.kind || ''), act = String(b.action || 'create'), un = String(b.username || '').trim().toLowerCase(), id = kind + ':' + un;
         if (!['fire', 'ambulance', 'nadmo'].includes(kind)) return json(res, 400, { error: 'Choose Fire, Ambulance or NADMO' });
@@ -1779,11 +1844,11 @@ const server = http.createServer(async (req, res) => {
         if (act === 'create') {
           if (map[id]) return json(res, 409, { error: 'That username already exists for this agency' });
           const name = clean(b.name, 80); if (name.length < 2) return json(res, 400, { error: 'Enter the person\'s full name' });
-          const NREG = nadmoApi.REGIONS, lvl = kind === 'nadmo' ? String(b.level || 'national') : null, reg = kind === 'nadmo' ? String(b.region || '') : '', dst = kind === 'nadmo' ? clean(b.district, 60) : '';
-          if (kind === 'nadmo') { if (!['national', 'regional', 'district'].includes(lvl)) return json(res, 400, { error: 'Choose national, regional or district level' }); if (lvl !== 'national' && !NREG.includes(reg)) return json(res, 400, { error: 'Choose the region for this NADMO account' }); if (lvl === 'district' && dst.length < 2) return json(res, 400, { error: 'Enter the district for a district account' }); }
+          const NREG = nadmoApi.REGIONS, lvl = String(b.level || (kind === 'nadmo' ? 'national' : '')), reg = String(b.region || ''), dst = clean(b.district, 60);
+          { if (!['national', 'regional', 'district'].includes(lvl)) return json(res, 400, { error: 'Choose national, regional or district level' }); if (lvl !== 'national' && !NREG.includes(reg)) return json(res, 400, { error: 'Choose the region for this account' }); if (lvl === 'district' && dst.length < 2) return json(res, 400, { error: 'Enter the district for a district account' }); }
           if (Object.values(map).filter(a => a.kind === kind).length >= (kind === 'nadmo' ? 600 : 30)) return json(res, 400, { error: 'Too many HQ accounts for this agency' });
           const pw = newPassphrase(), salt = crypto.randomBytes(16).toString('hex');
-          map[id] = Object.assign({ kind, username: un, name, salt, hash: pwHash(pw, salt), mustChange: true, created: Date.now(), changed: Date.now(), createdBy: ses.user }, kind === 'nadmo' ? { level: lvl, region: lvl === 'national' ? '' : reg, district: lvl === 'district' ? dst : '' } : {});
+          map[id] = Object.assign({ kind, username: un, name, role: kind === 'nadmo' ? (['viewer', 'officer', 'commander'].includes(b.role) ? b.role : 'commander') : undefined, salt, hash: pwHash(pw, salt), mustChange: true, created: Date.now(), changed: Date.now(), createdBy: ses.user }, { level: lvl, region: lvl === 'national' ? '' : reg, district: lvl === 'district' ? dst : '' });
           kvSet(AGENCY_KEY, map); staffLog(ses, 'agency.account_created', id, name);
           return json(res, 200, { ok: true, kind, username: un, name, password: pw, note: 'Shown once. Hand it to the person; they must choose their own password at first sign-in.' });
         }
@@ -1802,8 +1867,16 @@ const server = http.createServer(async (req, res) => {
       const ok = a && eq(pwHash(String(b.password || ''), a.salt), a.hash); if (!a) pwHash(String(b.password || ''), OWNER_SALT);
       if (!ok) { noteFail(k); return json(res, 401, { error: 'Wrong username or password' }); }
       if (a.disabled) return json(res, 403, { error: 'This HQ account has been disabled by the national HQ.' });
+      let ar = null;   // the person must say which office they are signing in from; where the account has an office it must match
+      if (kind === 'nadmo' || AREA_REQ || b.level) {
+        ar = signinArea(b); if (ar.error) return json(res, 400, { error: ar.error });
+        if (a.level && !sameArea(ar, { level: a.level, region: a.region, district: a.district })) return json(res, 403, { error: 'The office you chose is not the one this account belongs to. Pick your own level, region and district, or ask the national HQ to correct the account.' });
+      }
+      if (ar) staffLog({ role: kind + '_hq', user: un }, 'signin.area', kind + ':' + un, areaText(ar));
+      if (kind === 'nadmo') nadmoApi.signin(un, 'signed in from ' + areaText(ar));
+      { const mr = mfaCheck('agency:' + id, b.otp); if (mr !== 'none' && mr !== 'ok') return mfaReply(res, mr); }
       fails.delete(k); const m2 = Object.assign({}, map); m2[id] = Object.assign({}, a, { lastLogin: Date.now() }); store[AGENCY_KEY] = { value: m2, v: (store[AGENCY_KEY].v || 0) + 1, ts: Date.now() }; scheduleSave(AGENCY_KEY);
-      return json(res, 200, { token: issue(res, req, { r: kind + '_hq', ak: kind, u: un, cn: a.name, mc: a.mustChange ? 1 : 0 }, SESSION_MS), kind, user: un, name: a.name, mustChange: !!a.mustChange, expires: Date.now() + SESSION_MS });
+      return json(res, 200, { token: issue(res, req, { r: kind + '_hq', ak: kind, u: un, cn: a.name, mc: a.mustChange ? 1 : 0, ar: ar ? { level: ar.level, region: ar.region, district: ar.district } : undefined }, SESSION_MS), area: ar, kind, user: un, name: a.name, mustChange: !!a.mustChange, expires: Date.now() + SESSION_MS });
     }
     if (p === '/api/agency/logout' && req.method === 'POST') { const s = sessionOf(req, true); if (s) revoked.add(s.jti); res.setHeader('Set-Cookie', 'geams_t=; Path=/; HttpOnly; Max-Age=0'); return json(res, 200, { ok: true }); }
     if (p === '/api/agency/password' && req.method === 'POST') {
@@ -1823,13 +1896,24 @@ const server = http.createServer(async (req, res) => {
       if (ses.agency === 'nadmo') return json(res, 403, { error: 'NADMO uses its own screens' });
       if (ses.mc) return json(res, 403, { error: 'Choose your own password first' });
       const kind = ses.agency, U = UNIT[kind], KEY = (sid) => kind + ':' + sid + ':incidents', label = kind === 'fire' ? 'Fire' : 'Ambulance';
-      const incs = () => { const out = []; for (const k of Object.keys(store)) { const m = /^(fire|ambulance):([^:]+):incidents$/.exec(k); if (!m || m[1] !== kind || !isObj(store[k].value)) continue; for (const [id, r] of Object.entries(store[k].value)) if (isObj(r) && !r.drill && !r.reassignedTo) out.push({ sid: m[2], id, r }); } return out; };
+      /* an HQ account with a regional or district office sees only the stations inside that office; national (and older accounts with no office) see all */
+      const myAcct = (kvGet(AGENCY_KEY, {}) || {})[kind + ':' + ses.user] || {}, myLvl = myAcct.level || 'national', nzA = (v) => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      const inArea = (sid) => { if (myLvl === 'national') return true; const r = (kvGet('registry:stations', {}) || {})[sid]; if (!r || nzA(r.region) !== nzA(myAcct.region)) return false; return myLvl === 'regional' || nzA(r.town) === nzA(myAcct.district); };
+      const outside = () => json(res, 403, { error: 'That is outside your office (' + areaText({ level: myLvl, region: myAcct.region, district: myAcct.district }) + ')' });
+      const incs = () => { const out = []; for (const k of Object.keys(store)) { const m = /^(fire|ambulance):([^:]+):incidents$/.exec(k); if (!m || m[1] !== kind || !inArea(m[2]) || !isObj(store[k].value)) continue; for (const [id, r] of Object.entries(store[k].value)) if (isObj(r) && !r.drill && !r.reassignedTo) out.push({ sid: m[2], id, r }); } return out; };
       const st = (r) => r.serviceStatus || 'new', tOf = (r) => (r.srv && r.srv.forwarded) || r.forwardedAt || 0;
+      if (p === '/api/agency/inbox') {          // support requests NADMO sent to this service, limited to this HQ's own office
+        const scope = { level: myLvl, region: myAcct.region || '', district: myAcct.district || '' };
+        if (req.method === 'GET') return json(res, 200, { items: nadmoApi.inbox.list(kind, scope), office: areaText(scope) });
+        if (req.method === 'POST') { const b = await readBody(req), r = nadmoApi.inbox.respond(kind, String(b.id || ''), String(b.state || ''), b.note, ses.name || ses.user, scope);
+          if (r.error) return json(res, r.code, { error: r.error }); staffLog(ses, 'agency_' + kind + '.nadmo_request', r.item.id, r.item.state); return json(res, 200, { ok: true, item: r.item }); }
+        return json(res, 405, { error: 'GET or POST only' });
+      }
       if (p === '/api/agency/overview' && req.method === 'GET') {
         const now = Date.now(), reg = kvGet('registry:stations', {}) || {}, loc = kvGet('registry:stationLocations', {}) || {}, crews = kvGet(U.key, []) || [], all = incs();
         const by = {}; const S = (sid) => by[sid] || (by[sid] = { sid, name: (reg[sid] && reg[sid].name) || sid, region: (reg[sid] && reg[sid].region) || '', town: (reg[sid] && reg[sid].town) || '', lat: null, lng: null, lcrOnline: lcrOnline(sid), crews: 0, crewsDisabled: 0, waiting: 0, active: 0, doneToday: 0, oldestWaitingSecs: 0 });
-        for (const [sid, r] of Object.entries(reg)) { if (r && r.disabled) continue; const o = S(sid), l = loc[sid] || r; if (typeof l.lat === 'number' && typeof l.lng === 'number') { o.lat = l.lat; o.lng = l.lng; } }
-        const ua = kvGet(UNIT_AUTH, {}); crews.forEach(c => { const o = S(c.lcrId); o.crews++; if ((ua[kind + ':' + c.badge] || {}).disabled) o.crewsDisabled++; });
+        for (const [sid, r] of Object.entries(reg)) { if ((r && r.disabled) || !inArea(sid)) continue; const o = S(sid), l = loc[sid] || r; if (typeof l.lat === 'number' && typeof l.lng === 'number') { o.lat = l.lat; o.lng = l.lng; } }
+        const ua = kvGet(UNIT_AUTH, {}); crews.forEach(c => { if (!inArea(c.lcrId)) return; const o = S(c.lcrId); o.crews++; if ((ua[kind + ':' + c.badge] || {}).disabled) o.crewsDisabled++; });
         const day = now - 86400000, list = [];
         for (const { sid, id, r } of all) {
           const o = S(sid), s = st(r), t = tOf(r);
@@ -1841,7 +1925,7 @@ const server = http.createServer(async (req, res) => {
             transfer: isObj(r.transfer) ? { from: r.transfer.from, to: r.transfer.to, patient: r.transfer.patient || '', needs: r.transfer.needs || '', contact: r.transfer.contact || '' } : null });
         }
         list.sort((a, b) => (a.status === 'new' ? 0 : 1) - (b.status === 'new' ? 0 : 1) || b.forwardedAt - a.forwardedAt);
-        const esc = Object.values(kvGet('registry:agencyEscalations', {}) || {}).filter(e => e.kind === kind && e.open).map(e => ({ key: e.key, sid: e.sid, station: e.station, id: e.ref, type: e.type, priority: e.priority, since: e.since, flaggedAt: e.flaggedAt, waitedSecs: e.waitedSecs || null, reason: e.reason, neighbours: e.neighbours || [], ackBy: e.ackBy || null, ackAt: e.ackAt || null }));
+        const esc = Object.values(kvGet('registry:agencyEscalations', {}) || {}).filter(e => e.kind === kind && e.open && inArea(e.sid)).map(e => ({ key: e.key, sid: e.sid, station: e.station, id: e.ref, type: e.type, priority: e.priority, since: e.since, flaggedAt: e.flaggedAt, waitedSecs: e.waitedSecs || null, reason: e.reason, neighbours: e.neighbours || [], ackBy: e.ackBy || null, ackAt: e.ackAt || null }));
         const bc = kvGet('agency:' + kind + ':broadcast', null);
         return json(res, 200, { kind, label, user: ses.user, name: ses.name, now, refreshesEverySecs: 3, stations: Object.values(by).sort((a, b) => (b.waiting - a.waiting) || (b.active - a.active) || a.name.localeCompare(b.name)), incidents: list.slice(0, 400), escalations: esc, thresholdSecs: AG_ESC().secs, broadcasts: bc && Array.isArray(bc.items) ? bc.items.slice(-5).reverse() : [],
           pendingSignups: Object.values(kvGet(UNIT_PENDING, {}) || {}).filter(x => x.kind === kind).length,
@@ -1850,6 +1934,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === '/api/agency/reassign' && req.method === 'POST') {
         const b = await readBody(req), from = String(b.sid || ''), to = String(b.toSid || ''), id = String(b.id || '');
+        if (!inArea(from) || !inArea(to)) return outside();
         const reg = kvGet('registry:stations', {}) || {}; if (!reg[to] || reg[to].disabled) return json(res, 404, { error: 'Unknown destination station' }); if (from === to) return json(res, 400, { error: 'Choose a different station' });
         const src = kvGet(KEY(from), null), rec = isObj(src) ? src[id] : null; if (!isObj(rec)) return json(res, 404, { error: 'That alert was not found at the first station' });
         if (st(rec) !== 'new') return json(res, 409, { error: 'A crew has already taken this alert (' + st(rec).replace('_', ' ') + '). It cannot be moved now.' });
@@ -1861,7 +1946,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { ok: true, id, from, to, toName: nm });
       }
       if (p === '/api/agency/incident/close' && req.method === 'POST') {          // the HQ resolves or closes an alert: done, false alarm, duplicate or cancelled
-        const b = await readBody(req), sid = String(b.sid || ''), id = String(b.id || ''), reason = String(b.reason || '');
+        const b = await readBody(req), sid = String(b.sid || ''), id = String(b.id || ''), reason = String(b.reason || ''); if (!inArea(sid)) return outside();
         if (!['resolved', 'false_alarm', 'duplicate', 'cancelled'].includes(reason)) return json(res, 400, { error: 'Choose a reason: resolved, false alarm, duplicate or cancelled' });
         const map = kvGet(KEY(sid), null), rec = isObj(map) ? map[id] : null; if (!isObj(rec)) return json(res, 404, { error: 'That alert was not found' });
         if (['complete', 'reassigned'].includes(st(rec))) return json(res, 409, { error: 'That alert is already ' + (st(rec) === 'complete' ? 'closed' : 'moved to another station') });
@@ -1871,13 +1956,14 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { ok: true, id, reason });
       }
       if (p === '/api/agency/escalation/ack' && req.method === 'POST') {
-        const b = await readBody(req), map = Object.assign({}, kvGet('registry:agencyEscalations', {}) || {}), e = map[String(b.key || '')]; if (!e || e.kind !== kind) return json(res, 404, { error: 'Unknown warning' });
+        const b = await readBody(req), map = Object.assign({}, kvGet('registry:agencyEscalations', {}) || {}), e = map[String(b.key || '')]; if (!e || e.kind !== kind || !inArea(e.sid)) return json(res, 404, { error: 'Unknown warning' });
         e.ackBy = ses.user; e.ackAt = Date.now(); e.ackNote = clean(b.note, 160); kvSet('registry:agencyEscalations', map); staffLog(ses, 'agency_' + kind + '.ack', e.ref, e.ackNote ? 'note' : '', e.sid); return json(res, 200, { ok: true });
       }
       if (p === '/api/agency/broadcast' && req.method === 'POST') {
         const b = await readBody(req), msg = clean(b.message, 300); if (msg.length < 3) return json(res, 400, { error: 'Write a message (at least 3 characters)' });
         if (!bump('agb|' + ses.user, 20, 3600000)) return json(res, 429, { error: 'Too many messages. Try again later.' });
         const sid = String(b.sid || ''); if (sid && !(kvGet('registry:stations', {}) || {})[sid]) return json(res, 404, { error: 'Unknown station' });
+        if (myLvl !== 'national' && (!sid || !inArea(sid))) return json(res, 403, { error: 'A regional or district HQ must choose one of its own stations; only the national HQ can message every station' });
         const cur = kvGet('agency:' + kind + ':broadcast', null), items = cur && Array.isArray(cur.items) ? cur.items.slice(-29) : [];
         const item = { id: crypto.randomBytes(6).toString('hex'), at: Date.now(), by: ses.name || ses.user, priority: b.priority === 'urgent' ? 'urgent' : 'info', message: msg, sid: sid || null, sidName: sid ? stationMeta(sid).name : null };
         items.push(item); kvSet('agency:' + kind + ':broadcast', { items }); staffLog(ses, 'agency_' + kind + '.broadcast', item.id, item.priority + (sid ? ' (one station)' : ' (all stations)'), sid || null);
@@ -1885,20 +1971,20 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === '/api/agency/crew' && req.method === 'GET') {
         const ua = kvGet(UNIT_AUTH, {}), reg = kvGet('registry:stations', {}) || {}, all = incs();
-        const list = (kvGet(U.key, []) || []).map(c => { const a = ua[kind + ':' + c.badge] || {}, job = all.find(x => x.r.unitBadge === c.badge && !['new', 'complete', 'reassigned'].includes(st(x.r)));
+        const list = (kvGet(U.key, []) || []).filter(c => inArea(c.lcrId)).map(c => { const a = ua[kind + ':' + c.badge] || {}, job = all.find(x => x.r.unitBadge === c.badge && !['new', 'complete', 'reassigned'].includes(st(x.r)));
           return { badge: c.badge, name: c.name, rank: c.rank || '', phone: c.phone || '', vehicle: c.vehicle || '', sid: c.lcrId, station: (reg[c.lcrId] && reg[c.lcrId].name) || c.lcrId, disabled: !!a.disabled, mustChange: !!a.mustChange, onJob: job ? { id: job.id, status: st(job.r) } : null }; });
-        const pend = Object.values(kvGet(UNIT_PENDING, {})).filter(x => x.kind === kind).map(x => ({ badge: x.cred.badge, name: x.cred.name, phone: x.cred.phone, rank: x.cred.rank, sid: x.cred.lcrId, station: (reg[x.cred.lcrId] && reg[x.cred.lcrId].name) || x.cred.lcrId, requestedAt: x.requestedAt }));
+        const pend = Object.values(kvGet(UNIT_PENDING, {})).filter(x => x.kind === kind && inArea(x.cred.lcrId)).map(x => ({ badge: x.cred.badge, name: x.cred.name, phone: x.cred.phone, rank: x.cred.rank, sid: x.cred.lcrId, station: (reg[x.cred.lcrId] && reg[x.cred.lcrId].name) || x.cred.lcrId, requestedAt: x.requestedAt }));
         return json(res, 200, { kind, crews: list, pending: pend });
       }
       if (p === '/api/agency/crew/update' && req.method === 'POST') {          // disable, enable or move one crew member
         const b = await readBody(req), badge = String(b.badge || ''), act = String(b.action || ''), list = (kvGet(U.key, []) || []).slice(), i = list.findIndex(x => x.badge === badge);
-        if (i < 0) return json(res, 404, { error: 'No such crew member' }); const id = kind + ':' + badge, ua = Object.assign({}, kvGet(UNIT_AUTH, {})), cur = ua[id] || {};
+        if (i < 0) return json(res, 404, { error: 'No such crew member' }); if (!inArea(list[i].lcrId)) return outside(); const id = kind + ':' + badge, ua = Object.assign({}, kvGet(UNIT_AUTH, {})), cur = ua[id] || {};
         if (act === 'disable' || act === 'enable') {
           if (act === 'disable') ua[id] = Object.assign({}, cur, { disabled: Date.now(), disabledBy: ses.user, changed: Date.now() + 1 }); else { ua[id] = Object.assign({}, cur); delete ua[id].disabled; delete ua[id].disabledBy; }
           kvSet(UNIT_AUTH, ua); staffLog(ses, 'crew.' + act + 'd', id, list[i].name, list[i].lcrId); return json(res, 200, { ok: true });
         }
         if (act === 'move') {
-          const to = String(b.toSid || ''), reg = kvGet('registry:stations', {}) || {}; if (!reg[to] || reg[to].disabled) return json(res, 404, { error: 'Unknown destination station' }); const was = list[i].lcrId;
+          const to = String(b.toSid || ''), reg = kvGet('registry:stations', {}) || {}; if (!reg[to] || reg[to].disabled) return json(res, 404, { error: 'Unknown destination station' }); if (!inArea(to)) return outside(); const was = list[i].lcrId;
           list[i] = Object.assign({}, list[i], { lcrId: to }); ua[id] = Object.assign({}, cur, { changed: Date.now() + 1 }); kvSet(U.key, list); kvSet(UNIT_AUTH, ua);
           staffLog(ses, 'crew.moved', id, was + ' → ' + to, to); return json(res, 200, { ok: true, note: 'They are signed out and must sign in again to work for the new station.' });
         }
@@ -1914,14 +2000,14 @@ const server = http.createServer(async (req, res) => {
           const sv = r.srv || {}; if (isObj(r.transfer)) { tCount++; if (s === 'complete') tDone++; if (sv.pickedUp && sv.completed && sv.completed >= sv.pickedUp) tTransit.push((sv.completed - sv.pickedUp) / 60000); if (sv.accepted && sv.onScene && sv.onScene >= sv.accepted) tPickup.push((sv.onScene - sv.accepted) / 60000); }
           if (sv.accepted && sv.forwarded) { const d = (sv.accepted - sv.forwarded) / 1000; if (d >= 0) { acc.push(d); o.accepted.push(d); } } if (sv.onScene && sv.forwarded) { const d = (sv.onScene - sv.forwarded) / 1000; if (d >= 0) { arr.push(d); o.onScene.push(d); } }
         }
-        const esc = Object.values(kvGet('registry:agencyEscalations', {}) || {}).filter(e => e.kind === kind && e.flaggedAt >= from);
+        const esc = Object.values(kvGet('registry:agencyEscalations', {}) || {}).filter(e => e.kind === kind && e.flaggedAt >= from && inArea(e.sid));
         return json(res, 200, { schema: 'geams.agencyreport.v1', kind, generatedAt: new Date().toISOString(), windowDays: days,
           alerts: { forwarded: total, reassignedBetweenStations: reassigned, byType, byPriority: byPrio, byStatus, byHourUTC: byHour },
           speed: { secondsToAcceptMedian: median(acc), secondsToAcceptP90: pctl(acc, 0.9), measuredAccept: acc.length, secondsToOnSceneMedian: median(arr), measuredOnScene: arr.length },
           transfers: kind === 'ambulance' ? { created: tCount, delivered: tDone, minutesToReachPickupMedian: median(tPickup), minutesInTransitMedian: median(tTransit), measuredInTransit: tTransit.length } : undefined,
           unansweredWarnings: { total: esc.length, stillOpen: esc.filter(e => e.open).length },
           stations: Object.values(per).map(o => ({ sid: o.sid, station: o.station, forwarded: o.n, secondsToAcceptMedian: median(o.accepted), measuredAccept: o.accepted.length })).sort((a, b) => b.forwarded - a.forwarded),
-          crewAccounts: (kvGet(U.key, []) || []).length,
+          crewAccounts: (kvGet(U.key, []) || []).filter(c => inArea(c.lcrId)).length,
           notMeasured: ['Alerts that no control room forwarded to ' + label.toLowerCase() + ' crews (for example a call handled by phone only).', 'Whether help arrived in time or the outcome for the patient or property: GEAMS records only what staff tap.', 'Times before the server stamped them (older records show no figures instead of a guess).'] });
       }
       if (p === '/api/agency/activity' && req.method === 'GET') {              // automatic log: built from what the crews and the server stamped on each alert, nothing typed by anyone
@@ -1943,26 +2029,27 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { total: ev.length, items: ev.slice(0, Math.min(+u.searchParams.get('limit') || 300, 1000)), note: 'Built automatically from the times the server stamped on each alert; covers the last 48 hours.' });
       }
       if (p === '/api/agency/log' && req.method === 'GET') {
-        const l = kvGet('registry:staffLog', []).filter(x => x.role === ses.role || (x.ref && String(x.ref).startsWith(kind + ':')) || String(x.action).startsWith('agency_' + kind) || (x.action === 'incident.update' && false));
+        let l = kvGet('registry:staffLog', []).filter(x => x.role === ses.role || (x.ref && String(x.ref).startsWith(kind + ':')) || String(x.action).startsWith('agency_' + kind) || (x.action === 'incident.update' && false));
+        if (myLvl !== 'national') l = l.filter(x => x.by === whoOf(ses) || (x.station && inArea(x.station)));
         return json(res, 200, { total: l.length, items: l.slice().reverse().slice(0, Math.min(+u.searchParams.get('limit') || 200, 1000)) });
       }
       if (p === '/api/agency/chat') {
         const all = kvGet(CHAT_KEY, {}) || {}, badge = u.searchParams.get('badge');
         if (req.method === 'GET' && !badge) {
           const crews = kvGet(U.key, []) || [], reg = kvGet('registry:stations', {}) || {};
-          const threads = Object.entries(all).filter(([k]) => k.startsWith(kind + ':')).map(([k, t]) => { const b = k.slice(kind.length + 1), c = crews.find(x => x.badge === b), last = t.items[t.items.length - 1]; return { badge: b, name: c ? c.name : b, station: c ? ((reg[c.lcrId] && reg[c.lcrId].name) || c.lcrId) : '', last: last ? { at: last.at, from: last.from, text: last.text.slice(0, 80) } : null, unread: t.items.filter(m => m.from === 'crew' && m.at > (t.hqReadAt || 0)).length }; }).sort((a, b) => ((b.last && b.last.at) || 0) - ((a.last && a.last.at) || 0));
+          const threads = Object.entries(all).filter(([k]) => k.startsWith(kind + ':') && inArea((crews.find(x => x.badge === k.slice(kind.length + 1)) || {}).lcrId)).map(([k, t]) => { const b = k.slice(kind.length + 1), c = crews.find(x => x.badge === b), last = t.items[t.items.length - 1]; return { badge: b, name: c ? c.name : b, station: c ? ((reg[c.lcrId] && reg[c.lcrId].name) || c.lcrId) : '', last: last ? { at: last.at, from: last.from, text: last.text.slice(0, 80) } : null, unread: t.items.filter(m => m.from === 'crew' && m.at > (t.hqReadAt || 0)).length }; }).sort((a, b) => ((b.last && b.last.at) || 0) - ((a.last && a.last.at) || 0));
           return json(res, 200, { threads, unread: threads.reduce((n, t) => n + t.unread, 0) });
         }
-        if (req.method === 'GET') { if (!(kvGet(U.key, []) || []).some(x => x.badge === badge)) return json(res, 404, { error: 'No such crew member' }); const t = chatThread(kind, badge), c = Object.assign({}, all);
+        if (req.method === 'GET') { if (!(kvGet(U.key, []) || []).some(x => x.badge === badge && inArea(x.lcrId))) return json(res, 404, { error: 'No such crew member' }); const t = chatThread(kind, badge), c = Object.assign({}, all);
           if (u.searchParams.get('read') === '1' && all[kind + ':' + badge]) { c[kind + ':' + badge] = Object.assign({}, t, { hqReadAt: Date.now() }); kvSet(CHAT_KEY, c); } return json(res, 200, chatOut(t, 'hq')); }
-        if (req.method === 'POST') { const b = await readBody(req), bd = String(b.badge || ''), text = clean(b.message, 500); if (!(kvGet(U.key, []) || []).some(x => x.badge === bd)) return json(res, 404, { error: 'No such crew member' }); if (text.length < 1) return json(res, 400, { error: 'Write a message' });
+        if (req.method === 'POST') { const b = await readBody(req), bd = String(b.badge || ''), text = clean(b.message, 500); if (!(kvGet(U.key, []) || []).some(x => x.badge === bd && inArea(x.lcrId))) return json(res, 404, { error: 'No such crew member' }); if (text.length < 1) return json(res, 400, { error: 'Write a message' });
           if (!bump('hqm|' + ses.user, 120, 600000)) return json(res, 429, { error: 'Too many messages. Wait a few minutes.' });
           const t = chatPost(kind, bd, 'hq', ses.name || ses.user, text, 'hqReadAt'); return json(res, 200, Object.assign({ ok: true }, chatOut(t, 'hq'))); }
         return json(res, 405, { error: 'GET or POST only' });
       }
       if (p === '/api/agency/transfer/create' && req.method === 'POST') {      // Ambulance HQ: collect a patient at one hospital and deliver them to another
         if (kind !== 'ambulance') return json(res, 403, { error: 'Patient transfers are an Ambulance HQ function' });
-        const b = await readBody(req), sid = String(b.sid || ''), reg = kvGet('registry:stations', {}) || {}; if (!reg[sid] || reg[sid].disabled) return json(res, 404, { error: 'Choose the ambulance station whose crew will do the transfer' });
+        const b = await readBody(req), sid = String(b.sid || ''), reg = kvGet('registry:stations', {}) || {}; if (!reg[sid] || reg[sid].disabled) return json(res, 404, { error: 'Choose the ambulance station whose crew will do the transfer' }); if (!inArea(sid)) return outside();
         const hosp = (h, what) => { h = isObj(h) ? h : {}; const o = { name: clean(h.name, 100), address: clean(h.address, 160), lat: Number(h.lat), lng: Number(h.lng) }; if (o.name.length < 2) return { error: 'Name the ' + what + ' hospital' }; if (!Number.isFinite(o.lat) || !Number.isFinite(o.lng) || Math.abs(o.lat) > 90 || Math.abs(o.lng) > 180 || (o.lat === 0 && o.lng === 0)) return { error: 'The ' + what + ' hospital needs a position on the map, so the ambulance can be tracked to it' }; return o; };
         const from = hosp(b.from, 'pickup'); if (from.error) return json(res, 400, { error: from.error }); const to = hosp(b.to, 'destination'); if (to.error) return json(res, 400, { error: to.error });
         const dx = (from.lat - to.lat) * 111000, dy = (from.lng - to.lng) * 111000 * Math.cos(from.lat * Math.PI / 180); if (Math.hypot(dx, dy) < 100 && from.name.toLowerCase() === to.name.toLowerCase()) return json(res, 400, { error: 'Pickup and destination are the same place' });
@@ -1974,7 +2061,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { ok: true, id, station: nm, note: 'Sent to ' + nm + ' ambulance crews. The first crew to accept it collects the patient from ' + from.name + ' and delivers to ' + to.name + '.' });
       }
       if (p === '/api/agency/incident/create' && req.method === 'POST') {      // the HQ raises an alert straight to one station's crews, without a control room
-        const b = await readBody(req), sid = String(b.sid || ''), reg = kvGet('registry:stations', {}) || {}; if (!reg[sid] || reg[sid].disabled) return json(res, 404, { error: 'Choose a station' });
+        const b = await readBody(req), sid = String(b.sid || ''), reg = kvGet('registry:stations', {}) || {}; if (!reg[sid] || reg[sid].disabled) return json(res, 404, { error: 'Choose a station' }); if (!inArea(sid)) return outside();
         const type = clean(b.type, 40), loc = clean(b.location, 160), notes = clean(b.notes, 400), pr = ['critical', 'high', 'medium', 'low'].includes(b.priority) ? b.priority : 'high';
         if (type.length < 2) return json(res, 400, { error: 'Choose what kind of alert this is' }); if (loc.length < 3) return json(res, 400, { error: 'Describe where it is' });
         if (!bump('agi|' + ses.user, 30, 3600000)) return json(res, 429, { error: 'Too many alerts created. Try again later.' });
@@ -1986,6 +2073,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { ok: true, id, station: nm, note: 'Sent to ' + nm + ' crews. It did not come through a control room, so the control room does not have it on its own screen.' });
       }
       if (p === '/api/agency/backup' && req.method === 'POST') {            // a file of this agency's own data, encrypted with a passphrase only the HQ knows
+        if (myLvl !== 'national') return json(res, 403, { error: 'Only the national HQ can take a full backup' });
         const b = await readBody(req), pass = String(b.passphrase || ''); if (pass.length < 10) return json(res, 400, { error: 'Choose a passphrase of at least 10 characters. You will need it to open the file.' });
         if (!bump('agbk|' + ses.user, 6, 3600000)) return json(res, 429, { error: 'Too many backups requested. Try again later.' });
         const reg = kvGet('registry:stations', {}) || {}, inc = {}; for (const k of Object.keys(store)) { const m = /^(fire|ambulance):([^:]+):incidents$/.exec(k); if (m && m[1] === kind) inc[m[2]] = store[k].value; }

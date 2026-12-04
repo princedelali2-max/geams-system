@@ -8,6 +8,8 @@
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="vendor/geams-map.js"></script>
+<script src="vendor/geams-signin-area.js"></script>
+<script src="vendor/geams-agency-extras.js"></script>
 <script src="config.js"></script>
 <style>
 :root{--bg:#0b1220;--panel:#111a2e;--line:#22304d;--tx:#e8edf7;--mut:#93a1bd;--ac:#dc2626;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--r:12px}
@@ -69,6 +71,8 @@ h1{font-size:1.15rem;margin:0}h2{font-size:1rem;margin:0 0 8px}h3{font-size:.9re
     <div id="l-in">
       <label for="u">Username</label><input id="u" autocomplete="username" autocapitalize="off" spellcheck="false">
       <label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password">
+      <div id="sa"></div>
+      <div id="l-otp" class="hide"><label for="otp">Code from your authenticator app</label><input id="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="6 digits"></div>
       <div class="err" id="l-err" role="alert"></div>
       <button class="p" id="l-go" style="width:100%">Sign in</button>
       <div class="crest-note">Pilot platform prepared for the Ghana National Fire Service</div>
@@ -92,7 +96,7 @@ h1{font-size:1.15rem;margin:0}h2{font-size:1rem;margin:0 0 8px}h3{font-size:.9re
       <button id="out">Sign out</button>
     </div>
     <div class="tabs" role="tablist">
-      <button data-t="live" class="on">Live</button><button data-t="cmd">Command</button><button data-t="msg" id="tabmsg">Messages</button><button data-t="people">People</button><button data-t="rep">Reports</button><button data-t="bk">Backup &amp; log</button>
+      <button data-t="live" class="on">Live</button><button data-t="cmd">Command</button><button data-t="msg" id="tabmsg">Messages</button><button data-t="people">People</button><button data-t="rep">Reports</button><button data-t="x" id="tabx">NADMO requests and security</button><button data-t="bk">Backup &amp; log</button>
     </div>
   </div>
   <div class="wrap">
@@ -162,6 +166,7 @@ h1{font-size:1.15rem;margin:0}h2{font-size:1rem;margin:0 0 8px}h3{font-size:.9re
       <div id="rep"></div>
     </section>
 
+    <section id="t-x" class="hide"></section>
     <section id="t-bk" class="hide">
       <div class="card"><h2>Backup of your data</h2><p class="note">A file with your crew list and every alert forwarded to your crews, encrypted with a passphrase only you know. GEAMS cannot recover the passphrase: if it is lost, the file cannot be opened. Keep the file somewhere safe off this device. This does not include police records.</p>
         <label for="bpw">Passphrase (at least 10 characters)</label><input id="bpw" type="password" autocomplete="new-password">
@@ -191,9 +196,10 @@ const mins=s=>s==null?'':s<90?Math.round(s)+' s':s<5400?Math.round(s/60)+' min':
 const pill=(s)=>'<span class="pill '+esc(s)+'">'+esc(({new:'Waiting',accepted:'Accepted',en_route:'En route',on_scene:'On scene',complete:'Completed',reassigned:'Moved'})[s]||s)+'</span>';
 
 function showLogin(msg){$('app').classList.add('hide');$('login').classList.remove('hide');$('l-in').classList.remove('hide');$('l-chg').classList.add('hide');$('l-err').textContent=msg||'';if(timer){clearInterval(timer);timer=null}}
-$('l-go').onclick=async()=>{$('l-err').textContent='';const b=$('l-go');b.disabled=true;
-  const r=await api('/api/agency/login',{method:'POST',noKick:true,body:{kind:KIND,username:$('u').value,password:$('pw').value}});b.disabled=false;
-  if(r.s!==200){$('l-err').textContent=r.j.error||'Could not sign in';return}
+const SA=GeamsSigninArea.mount($('sa'));
+$('l-go').onclick=async()=>{$('l-err').textContent='';const sae=SA.error();if(sae){$('l-err').textContent=sae;return}const b=$('l-go');b.disabled=true;
+  const r=await api('/api/agency/login',{method:'POST',noKick:true,body:Object.assign({kind:KIND,username:$('u').value,password:$('pw').value,otp:$('otp').value.trim()||undefined},SA.get())});b.disabled=false;
+  if(r.j.mfa)$('l-otp').classList.remove('hide');if(r.s!==200){$('l-err').textContent=r.j.error||'Could not sign in';return}$('otp').value='';$('l-otp').classList.add('hide');
   save(r.j.token);if(r.j.mustChange){$('l-in').classList.add('hide');$('l-chg').classList.remove('hide');window._cur=$('pw').value;return}$('pw').value='';start()};
 $('pw').onkeydown=e=>{if(e.key==='Enter')$('l-go').click()};
 $('c-go').onclick=async()=>{$('c-err').textContent='';const a=$('np1').value,b=$('np2').value;if(a!==b){$('c-err').textContent='The two passwords are not the same';return}
@@ -209,8 +215,8 @@ $('out').onclick=async()=>{await api('/api/agency/logout',{method:'POST',noKick:
   setInterval(window.__hqIdleTick,5000)})();
 
 document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));
-  for(const t of['live','cmd','msg','people','rep','bk'])$('t-'+t).classList.toggle('hide',t!==tab);
-  if(tab==='live'&&map)setTimeout(()=>map.invalidateSize(),50);if(tab==='people')loadPeople();if(tab==='rep')loadRep();if(tab==='bk')loadLog();if(tab==='cmd')renderCmd();if(tab==='msg')loadMsgs()});
+  for(const t of['live','cmd','msg','people','rep','x','bk'])$('t-'+t).classList.toggle('hide',t!==tab);
+  if(tab==='live'&&map)setTimeout(()=>map.invalidateSize(),50);if(tab==='people')loadPeople();if(tab==='rep')loadRep();if(tab==='bk')loadLog();if(tab==='x'){if(!window._gx)window._gx=GeamsAgencyExtras.mount($('t-x'),{api:(p,o)=>api(p,o),inbox:'/api/agency/inbox',office:'your office'});else window._gx.reload()}if(tab==='cmd')renderCmd();if(tab==='msg')loadMsgs()});
 
 async function start(){$('login').classList.add('hide');$('app').classList.remove('hide');await refresh();if(timer)clearInterval(timer);timer=setInterval(()=>{if(!document.hidden)refresh()},5000)}
 async function refresh(){const r=await api('/api/agency/overview');

@@ -39,3 +39,6 @@ ALSO: Content-Security-Policy on all app pages (see section J of the checklist) 
 PILOT READINESS ROUND: unanswered-alert warnings, pilot banner + pause switch, honest sent/not-sent, crash-safe saving, deployment kit (deploy/DEPLOY.md), bulk setup, HQ pilot report. See section L of GEAMS-DEPLOY-CHECKLIST.txt. NEW SETTINGS: GEAMS_BIND, GEAMS_TRUST_PROXY, GEAMS_PILOT_LABEL, GEAMS_ESCALATE_*, GEAMS_CSP_EVAL.
 
 NEW: NADMO module. Open geams-nadmo.html. Read NADMO-NOTES.txt (accounts by national/regional/district level, what it does, limits).
+NEW: every commander sign-in now asks for level, region, district (see end of NADMO-NOTES.txt). Old test scripts need GEAMS_SIGNIN_AREA=0.
+
+NEW (governance): NADMO roles, two-person approval, account delegation, audit trail, Fire/Ambulance office scoping, NADMO request inbox for Police/Fire/Ambulance, Special Operations HQ role, optional authenticator-app sign-in, NADMO chat retention. See NADMO-NOTES.txt (section GOVERNANCE UPGRADE). New files: geams-totp.js, vendor/geams-agency-extras.js. Old test scripts need GEAMS_SIGNIN_AREA=0.

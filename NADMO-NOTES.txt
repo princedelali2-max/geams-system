@@ -3,11 +3,11 @@ GEAMS · NADMO MODULE (new)
 Open: geams-nadmo.html
 
 WHO GETS AN ACCOUNT
-The HQ owner (HQ dashboard > agency accounts) chooses "NADMO" and a level:
+The HQ owner signs in to the HQ dashboard, opens the menu button "Fire, Ambulance & NADMO HQ accounts", and chooses "NADMO" and a level:
   national  - sees and works in all 16 regions
   regional  - one region only
   district  - one district only
-The server enforces this. A first password is shown once; the person must choose their own.
+The server enforces this. At sign-in the person must say which office they are signing in from (level, region, district); it must match the office the account was created for, or the sign-in is refused. A first password is shown once; the person must choose their own.
 
 WHAT IT DOES (all data is entered by staff; nothing is pre-filled or simulated)
 - Incidents: record, status, damage and needs assessment, support requests, timeline, map, CSV.
@@ -33,3 +33,31 @@ KNOWN LIMITS (be honest with NADMO)
 
 FILES CHANGED: geams-server.js, vendor/geams-agency-admin.js. NEW: geams-nadmo.html, geams-nadmo-api.js.
 geams-persist.js is unchanged.
+
+SIGN-IN OFFICE FOR ALL COMMANDERS (new)
+At sign-in, commanders now say which office they are signing in from (national, regional or district; region; district):
+- NADMO, Fire HQ and Ambulance HQ: must match the office the HQ owner set on the account (the HQ owner now sets an office when creating Fire and Ambulance accounts too). Fire/Ambulance accounts made before this change have no office: any valid office is accepted and recorded.
+- National HQ operators (including Special Operations commanders at HQ): office is required and recorded in the staff log; it is not checked against anything because HQ operator accounts have no office yet.
+- Control-room commanders (including those hosting Special Operations): region and district must match the control room's registered region and town.
+- Special Operations invited commanders/officials (single-use invite code): office is required and recorded in the assignment log.
+Every sign-in office is written to the staff log ("signin.area").
+Old test scripts that sign in without an office will now get a 400. Start the server with GEAMS_SIGNIN_AREA=0 to switch the requirement off for them (not for real use).
+
+GOVERNANCE UPGRADE (built and tested by us only; not yet tried by NADMO, Fire, Ambulance or Police staff)
+Correction to the section above: HQ operator accounts now CAN have an office (the HQ owner sets it when adding the operator). If set, the operator must choose that office at sign-in.
+
+1. NADMO roles: viewer (read only), officer (records incidents, stock, volunteers, committees, plans, chat), commander (also alerts, closing/reopening incidents, deletions, stock corrections, accounts, audit). Accounts made before this change are treated as commanders. The HQ owner picks the role when creating a NADMO account.
+2. Two-person approval (NADMO): issuing or withdrawing a WARNING alert, a stock correction, and deleting a volunteer group, committee or plan each wait for a second commander. Proposer cannot approve; a regional commander can approve district requests in their region; a national request needs another national commander. Requests lapse after 72 hours. Switch off with GEAMS_TWO_PERSON=0. Not applied to Fire/Ambulance/Police HQ actions.
+3. Delegation: national commanders create regional and district accounts; regional commanders create district accounts in their own region only. They can reset passwords, disable, change role, reset an authenticator. Passwords are shown once.
+4. Audit trail: every NADMO action and sign-in is logged with person, role and office. Commanders see their office and below; the HQ owner sees all (Account menu > NADMO audit trail). Chat messages are not logged there.
+5. Fire and Ambulance HQ office scoping: regional accounts see only stations in their region; district accounts only stations whose town equals their district (case-insensitive). Out-of-office actions are refused. Regional/district HQs cannot message every station or take a full backup. Accounts with no office (older ones) and national accounts see everything. Check that station towns match district names before relying on district scoping.
+6. Cross-agency inbox: a NADMO request to Police, Fire Service or Ambulance Service now lands in that HQ's inbox (limited by the HQ account's office). Their answer (agreed, on the way, delivered, declined) updates the NADMO incident. Requests to Health, Military or Other are NOT delivered (those agencies have no GEAMS screen); NADMO is told this and tracks them by hand.
+7. Special Operations commander HQ role ("specops"): sees only the special-assignment screens and counts as a commander for reopening.
+8. Authenticator-app sign-in (TOTP, RFC 6238): optional, each person turns it on in their own screen (NADMO: Security tab; Fire/Ambulance: "NADMO requests and security" tab; HQ: account menu). Works for the HQ owner too. Each code works once; repeated wrong codes lock code attempts for a few minutes. No QR code is drawn: the setup key is typed in (or the link opened on the phone). Lost phone: HQ owner (or the NADMO commander above the person) resets it. It is not yet compulsory for anyone.
+9. NADMO chat retention: messages are deleted automatically after 90 days by default; a national commander can set 7 to 730 days. The 90 days is a placeholder until NADMO and a lawyer decide.
+10. Zonal level: NOT built. NADMO has zonal offices between national and regional; we need NADMO to confirm how they want zones used before adding it.
+
+Role, approval and retention rules above are sensible defaults, not NADMO policy. NADMO/the agencies and a Ghanaian lawyer must confirm them.
+
+FILES CHANGED: geams-server.js, geams-nadmo-api.js, geams-nadmo.html, geams-fire-hq.html, geams-ambulance-hq.html, geams-hq-dashboard__1_.html, vendor/geams-agency-admin.js, vendor/geams-signin-area.js. NEW: geams-totp.js, vendor/geams-agency-extras.js. geams-persist.js is unchanged.
+Tests: t_governance.js (137 checks), t_governance_ui.js (13 browser checks), t_nadmo.js (91), t_signin_area.js (31).

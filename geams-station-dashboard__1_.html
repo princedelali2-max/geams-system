@@ -9,6 +9,7 @@
 <script src="config.js"></script>
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="vendor/geams-map.js"></script>
+<script src="vendor/geams-signin-area.js"></script>
 <style>
 /* ============================================================
    GEAMS STATION — base.css
@@ -1111,6 +1112,7 @@ body.dfs-active { overflow:hidden; }
         <input class="form-input" id="login-cmd-user" placeholder="Issued by HQ" autocomplete="username" autocapitalize="none" spellcheck="false"></div>
       <div class="form-group"><label class="form-label">Commander password</label>
         <input class="form-input" type="password" id="login-cmd-pass" placeholder="Your personal password" autocomplete="current-password"></div>
+      <div id="login-cmd-area" style="margin-bottom:10px"></div>
       <div style="font-size:0.65rem;color:var(--text-muted);margin:-4px 0 10px;line-height:1.5">HQ has set up personal commander accounts for this control room. Your name and rank come from your account and are recorded on every action.</div>
     </div>
     <div id="login-cmd-self">
@@ -2599,10 +2601,11 @@ const StationAuth = (() => {
   // Every control room, built-in or HQ-created, signs in through the GEAMS server, which checks the
   // passphrase and returns a signed token. The token is what lets this station read and write shared data.
   let lastLoginError = '';
+  let _cmdArea = null; function cmdArea() { if (!_cmdArea) _cmdArea = GeamsSigninArea.mount(document.getElementById('login-cmd-area'), { fixedLevel: 'district', inputClass: 'form-input', labelClass: 'form-label' }); return _cmdArea; }
   async function checkPassphrase(match, pass) {
     await GeamsSync.ready;
     if (GeamsSync.mode !== 'server') throw new Error('Signing in needs the GEAMS server connection, which is not reachable right now');
-    const r = await fetch(GeamsSync.base + '/api/lcr/login', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ stationId: match.id, passphrase: pass, commander: needAcct ? { username: document.getElementById('login-cmd-user').value, password: document.getElementById('login-cmd-pass').value } : undefined }) });
+    const r = await fetch(GeamsSync.base + '/api/lcr/login', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ stationId: match.id, passphrase: pass, commander: needAcct ? Object.assign({ username: document.getElementById('login-cmd-user').value, password: document.getElementById('login-cmd-pass').value }, cmdArea().get()) : undefined }) });
     let j = {}; try { j = await r.json(); } catch (e) {}
     if (r.status === 429 || r.status === 403 || r.status === 404) throw new Error(j.error || 'Sign-in refused');
     if (r.ok && j.token) { GeamsSync.setToken(j.token); lastCommander = j.commander || null; return true; }
@@ -2764,6 +2767,7 @@ const StationAuth = (() => {
     }
     await checkLoginMode(true);
     if (needAcct && (!document.getElementById('login-cmd-user').value.trim() || !document.getElementById('login-cmd-pass').value)) { showError('Enter your commander username and password'); return; }
+    if (needAcct) { const ae = cmdArea().error(); if (ae) { showError(ae); return; } }
 
     let match = findStation(idInput);
     if (!match) { await refreshDynamicStations(); match = findStation(idInput); }

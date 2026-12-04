@@ -9,6 +9,8 @@
 <script src="config.js"></script>
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="vendor/geams-map.js"></script>
+<script src="vendor/geams-signin-area.js"></script>
+<script src="vendor/geams-agency-extras.js"></script>
 <style>
 /* ============================================================
    GEAMS HQ — base.css
@@ -1434,6 +1436,8 @@ option { background: var(--bg-deep); }
   <h1>GEAMS HQ</h1><div class="sub">National Headquarters · authorised operators only</div>
   <label for="hq-user">Username</label><input id="hq-user" autocomplete="username" autocapitalize="none" spellcheck="false">
   <label for="hq-pass">Password</label><input id="hq-pass" type="password" autocomplete="current-password">
+  <div id="hq-area"></div>
+  <div id="hq-otp" style="display:none"><label for="hq-otpin">Code from your authenticator app</label><input id="hq-otpin" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="6 digits"></div>
   <div class="err" id="hq-login-err"></div>
   <button type="submit" id="hq-login-btn">Sign in</button>
   <div class="crest-note">Pilot platform prepared for the Ghana Police Service</div>
@@ -1958,12 +1962,16 @@ const HqAuth = (() => {
     show();
   }
   function begin() { if (!started && startFn) { started = true; startFn(); } }
+  let SA = GeamsSigninArea.mount(document.getElementById('hq-area'));
   async function submit(ev) {
     ev.preventDefault(); showErr('');
+    const sae = SA.error(); if (sae) { showErr(sae); return; }
     const btn = document.getElementById('hq-login-btn'); btn.disabled = true; btn.textContent = 'Signing in…';
     try {
-      const r = await api('/api/hq/login', { method: 'POST', body: JSON.stringify({ username: document.getElementById('hq-user').value, password: document.getElementById('hq-pass').value }) });
+      const r = await api('/api/hq/login', { method: 'POST', body: JSON.stringify(Object.assign({ username: document.getElementById('hq-user').value, password: document.getElementById('hq-pass').value, otp: document.getElementById('hq-otpin').value.trim() || undefined }, SA.get())) });
+      if (r.j && r.j.mfa) document.getElementById('hq-otp').style.display = '';
       if (!r.ok) { showErr(r.j.error || 'Sign-in failed'); return; }
+      document.getElementById('hq-otpin').value = ''; document.getElementById('hq-otp').style.display = 'none';
       setToken(r.j.token); me = { user: r.j.user, role: r.j.role, perms: r.j.perms, mustChange: !!r.j.mustChange }; document.getElementById('hq-pass').value = '';
       applyMe(); hide(); begin(); setTimeout(storageWarn, 4000);
       if (me.mustChange) setTimeout(() => openPassword(true), 400);
@@ -1977,10 +1985,12 @@ const HqAuth = (() => {
     GeamsApp.openModal('👤 ' + (me ? me.user : 'Account'), `
       <div style="font-size:.82rem;color:var(--text-muted);line-height:1.6">Signed in as <strong style="color:var(--text-white)">${me ? me.user : ''}</strong> (${me && me.role === 'admin' ? 'HQ owner' : 'HQ ' + (me ? me.role : 'operator')}). Everything you issue from HQ is recorded under this name.</div>
       ${me && me.role !== 'admin' ? '<div style="margin-top:12px"><button class="btn btn-primary btn-sm" onclick="HqAuth.openPassword(false)">🔑 Change my password</button></div>' : ''}
-      <div id="hq-ops-area" style="margin-top:14px"></div><div id="hq-store-area" style="margin-top:14px"></div>`,
+      <div id="hq-gx" style="margin-top:14px"></div><div id="hq-ops-area" style="margin-top:14px"></div><div id="hq-store-area" style="margin-top:14px"></div>`,
       `<button class="btn btn-ghost btn-sm" onclick="GeamsApp.closeModal()">Close</button>
        <button class="btn btn-danger btn-sm" onclick="HqAuth.signOut()">⎋ Sign out</button>`);
     if (me && me.role === 'admin') loadOperators();
+    if (me && !me.mustChange) { GeamsAgencyExtras.mount(document.getElementById('hq-gx'), { api: (p, o) => api(p, o).then(r => ({ s: r.status, j: r.j })), inbox: '/api/hq/inbox', stringify: true, office: 'your office', canAnswer: me.perms.includes('incidents') || me.perms.includes('broadcast') });
+      if (me.role === 'admin') { const h = document.createElement('div'); h.innerHTML = '<button class="btn btn-ghost btn-sm" id="hq-na">📋 NADMO audit trail</button>'; document.getElementById('hq-gx').appendChild(h); document.getElementById('hq-na').onclick = nadmoAudit; } }
     loadStorage();
   }
   // An operator changes their own password here (the owner's is set on the server). A password the owner has just issued must be replaced first.
@@ -2006,7 +2016,13 @@ const HqAuth = (() => {
     setToken(r.j.token); me.perms = r.j.perms; me.mustChange = false; clearInterval(pwWatch); say('✓ Password changed'); applyMe();
     setTimeout(() => { GeamsApp.closeModal(); GeamsApp.navigate(me.perms.includes('overview') ? 'overview' : (me.perms[0] || 'overview')); }, 700);
   }
-  const ROLE_HELP = { supervisor: 'Supervisor: every screen', duty: 'Duty: incidents, stations, officers, broadcast, tactical', analyst: 'Analyst: incidents, analytics, replay', auditor: 'Auditor: incidents, analytics, replay, security log' };
+  const ROLE_HELP = { specops: 'Special Operations commander: special assignments only (counts as a commander for reopening)', supervisor: 'Supervisor: every screen', duty: 'Duty: incidents, stations, officers, broadcast, tactical', analyst: 'Analyst: incidents, analytics, replay', auditor: 'Auditor: incidents, analytics, replay, security log' };
+  async function nadmoAudit() {
+    const r = await api('/api/hq/nadmo/audit?limit=300'); if (!r.ok) { GeamsApp.showToast('error', 'Not available', r.j.error || ''); return; }
+    const e = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    GeamsApp.openModal('📋 NADMO audit trail (' + r.j.total + ' entries, newest first)', '<div style="max-height:60vh;overflow:auto;font-size:.72rem"><table style="width:100%;border-collapse:collapse"><tr><th align="left">When</th><th align="left">Who</th><th align="left">Action</th><th align="left">Detail</th></tr>' + r.j.items.map(x => '<tr style="border-top:1px solid rgba(128,128,128,.25)"><td>' + new Date(x.at).toLocaleString() + '</td><td>' + e(x.name || x.user) + '<br><span style="opacity:.7">' + e(x.role) + ' · ' + e(x.level === 'national' ? 'national' : x.level === 'regional' ? x.region : x.district + ', ' + x.region) + '</span></td><td>' + e(x.action.replace('nadmo.', '')) + '</td><td>' + e(x.detail) + '</td></tr>').join('') + '</table></div>', '<button class="btn btn-ghost btn-sm" onclick="GeamsApp.closeModal()">Close</button>');
+  }
+  let opArea = null;
   async function setOperatorRole(name, role) {
     const r = await api('/api/hq/users', { method: 'POST', body: JSON.stringify({ username: name, role, setRole: true }) });
     GeamsApp.showToast(r.ok ? 'success' : 'error', r.ok ? 'Role changed' : 'Not changed', r.ok ? name + ' is now ' + role : (r.j.error || '')); loadOperators();
@@ -2016,14 +2032,17 @@ const HqAuth = (() => {
     const r = await api('/api/hq/users'); if (!r.ok) { area.textContent = r.j.error || ''; return; }
     area.innerHTML = `<div style="font-family:var(--font-mono);font-size:.6rem;letter-spacing:1.5px;color:var(--text-muted);margin-bottom:6px">HQ OPERATORS</div>
       <div style="font-size:.78rem;padding:7px 10px;background:var(--bg-deep);border-radius:var(--r-sm);margin-bottom:6px">${r.j.owner} <span class="badge badge-resolved" style="font-size:.55rem">OWNER</span> <span style="color:var(--text-muted);font-size:.68rem">${r.j.ownerPasswordFromEnv ? 'password set on the server (GEAMS_HQ_ADMIN_PASSWORD)' : '⚠ password is generated at each start: set GEAMS_HQ_ADMIN_PASSWORD'}</span></div>
-      ${r.j.users.map(u => `<div style="display:flex;justify-content:space-between;align-items:center;font-size:.78rem;padding:7px 10px;background:var(--bg-deep);border-radius:var(--r-sm);margin-bottom:6px"><span>${u.username}</span><span style="display:flex;gap:6px;align-items:center"><select class="form-select" style="font-size:.7rem;padding:3px 6px" onchange="HqAuth.setOperatorRole('${u.username}',this.value)" aria-label="Role of ${u.username}">${(u.role === 'operator' ? ['operator'].concat(r.j.roles) : r.j.roles).map(x => '<option value="' + x + '"' + (x === u.role ? ' selected' : '') + '>' + (x === 'operator' ? 'operator (full, older account)' : x) + '</option>').join('')}</select><button class="btn btn-danger btn-sm" onclick="HqAuth.removeOperator('${u.username}')">Remove</button></span></div>`).join('')}
+      ${r.j.users.map(u => `<div style="display:flex;justify-content:space-between;align-items:center;font-size:.78rem;padding:7px 10px;background:var(--bg-deep);border-radius:var(--r-sm);margin-bottom:6px"><span>${u.username}${u.office ? ' <span style="color:var(--text-muted);font-size:.66rem">· ' + (u.office.level === 'national' ? 'national' : u.office.level === 'regional' ? u.office.region + ' region' : u.office.district + ', ' + u.office.region) + '</span>' : ''}</span><span style="display:flex;gap:6px;align-items:center"><select class="form-select" style="font-size:.7rem;padding:3px 6px" onchange="HqAuth.setOperatorRole('${u.username}',this.value)" aria-label="Role of ${u.username}">${(u.role === 'operator' ? ['operator'].concat(r.j.roles) : r.j.roles).map(x => '<option value="' + x + '"' + (x === u.role ? ' selected' : '') + '>' + (x === 'operator' ? 'operator (full, older account)' : x) + '</option>').join('')}</select><button class="btn btn-danger btn-sm" onclick="HqAuth.removeOperator('${u.username}')">Remove</button></span></div>`).join('')}
       <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:6px;margin-top:8px">
         <input class="form-input" id="op-name" placeholder="username" autocapitalize="none">
         <input class="form-input" id="op-pass" type="password" placeholder="password (10+ chars)">
         <button class="btn btn-primary btn-sm" onclick="HqAuth.addOperator()">Add</button>
+        <div id="op-office" style="grid-column:1/-1"><div style="font-size:.68rem;color:var(--text-muted)">Office this operator belongs to (optional; if set, they must choose it at sign-in)</div></div>
         <select class="form-select" id="op-role" style="grid-column:1/-1">${(r.j.roles || ['duty']).map(x => '<option value="' + x + '"' + (x === 'duty' ? ' selected' : '') + '>' + ROLE_HELP[x] + '</option>').join('')}</select></div>
-      <div style="font-size:.66rem;color:var(--text-muted);margin-top:6px;line-height:1.5">Adding an existing username sets a new password. Operator accounts are saved with the rest of GEAMS data (see Storage and backups below).</div>`;
+      <div style="font-size:.66rem;color:var(--text-muted);margin-top:6px;line-height:1.5">Adding an existing username sets a new password and keeps its office unless you choose a new one below. Operator accounts are saved with the rest of GEAMS data (see Storage and backups below).</div>`;
+    try { opArea = GeamsSigninArea.mount(document.getElementById('op-office'), { noRemember: true }); } catch (e) { opArea = null; }
   }
+  /* (operator office widget is mounted by loadOperators) */
   const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const ago = (iso) => { if (!iso) return 'never'; const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 1 ? 'just now' : m < 90 ? m + ' min ago' : m < 2880 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' days ago'; };
   const kb = (n) => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
@@ -2070,7 +2089,7 @@ const HqAuth = (() => {
     else if (s.backups.overdue) GeamsApp.showToast('warn', 'Backup overdue', 'The latest backup is older than expected', 9000);
   }
   async function addOperator() {
-    const r = await api('/api/hq/users', { method: 'POST', body: JSON.stringify({ username: document.getElementById('op-name').value, password: document.getElementById('op-pass').value, role: document.getElementById('op-role').value, mustChange: true }) });
+    const r = await api('/api/hq/users', { method: 'POST', body: JSON.stringify(Object.assign({ username: document.getElementById('op-name').value, password: document.getElementById('op-pass').value, role: document.getElementById('op-role').value, mustChange: true }, (() => { const o = opArea && opArea.get(); return o && o.level ? o : {}; })())) });
     GeamsApp.showToast(r.ok ? 'success' : 'error', r.ok ? 'Operator saved' : 'Not saved', r.ok ? '' : (r.j.error || ''));
     if (r.ok) loadOperators();
   }
@@ -6343,7 +6362,7 @@ const GeamsSecurity = (() => {
                 <button class="btn btn-ghost w-full" onclick="HqOps.escalations()">⚠ Unanswered alerts</button>
                 <button class="btn btn-ghost w-full" onclick="HqOps.pilotDialog()">⏸ Pause / resume civilian alerts</button>
                 <button class="btn btn-ghost w-full" onclick="GeamsBulk.open('stations')">📋 Add control rooms in bulk</button>
-                <button class="btn btn-ghost w-full" onclick="GeamsAgencyAdmin.open()">🚒🚑 Fire &amp; Ambulance HQ accounts</button>
+                <button class="btn btn-ghost w-full" onclick="GeamsAgencyAdmin.open()">🚒🚑🌊 Fire, Ambulance &amp; NADMO HQ accounts</button>
                 <button class="btn btn-ghost w-full" onclick="HqOps.pilotReport()">📊 Pilot report</button>
                 <button class="btn btn-ghost w-full" onclick="HqOps.abuse()">🚫 False alarms &amp; abuse</button>
                 <button class="btn btn-ghost w-full" onclick="GeamsApp.archivePurge()">🗄 Archive & Purge Old Cases</button>
@@ -6728,7 +6747,7 @@ const GeamsSysHealth = (() => {
                 <button class="btn btn-ghost w-full" onclick="HqOps.escalations()">⚠ Unanswered alerts</button>
                 <button class="btn btn-ghost w-full" onclick="HqOps.pilotDialog()">⏸ Pause / resume civilian alerts</button>
                 <button class="btn btn-ghost w-full" onclick="GeamsBulk.open('stations')">📋 Add control rooms in bulk</button>
-                <button class="btn btn-ghost w-full" onclick="GeamsAgencyAdmin.open()">🚒🚑 Fire &amp; Ambulance HQ accounts</button>
+                <button class="btn btn-ghost w-full" onclick="GeamsAgencyAdmin.open()">🚒🚑🌊 Fire, Ambulance &amp; NADMO HQ accounts</button>
                 <button class="btn btn-ghost w-full" onclick="HqOps.pilotReport()">📊 Pilot report</button>
                 <button class="btn btn-ghost w-full" onclick="HqOps.abuse()">🚫 False alarms &amp; abuse</button>
                 <button class="btn btn-ghost w-full" onclick="HqOps.backupNow()">💾 Back Up Now Now</button>
