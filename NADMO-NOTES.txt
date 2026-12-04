@@ -61,3 +61,8 @@ Role, approval and retention rules above are sensible defaults, not NADMO policy
 
 FILES CHANGED: geams-server.js, geams-nadmo-api.js, geams-nadmo.html, geams-fire-hq.html, geams-ambulance-hq.html, geams-hq-dashboard__1_.html, vendor/geams-agency-admin.js, vendor/geams-signin-area.js. NEW: geams-totp.js, vendor/geams-agency-extras.js. geams-persist.js is unchanged.
 Tests: t_governance.js (137 checks), t_governance_ui.js (13 browser checks), t_nadmo.js (91), t_signin_area.js (31).
+
+FIXES (after first look)
+- NADMO map: now opens on Ghana, street map by default with a Street/Satellite switch (falls back to street if satellite cannot load). The incident form has a tap-on-map position picker. Incidents with no recorded position still do not appear on the map.
+- Police HQ requests: a "NADMO requests" button with the open count is now on the HQ top bar (it was only inside the account menu). The HQ owner sees every Police request whatever office they signed in from; an operator sees their account's office. Fire and Ambulance HQ show "(n new)" on their NADMO requests tab.
+- Reminder: a regional or district HQ account only sees requests for its own region or district. If a request seems missing, check the incident's region/district against the account's office.

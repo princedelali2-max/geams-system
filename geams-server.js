@@ -1821,7 +1821,9 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/hq/inbox') {          // Police HQ: support requests NADMO sent to the Police, limited to this HQ sign-in's office
       const ses = sessionOf(req, req.method === 'GET'); if (!ses || ses.role !== 'hq') return json(res, 401, { error: 'HQ sign-in required' }); if (ses.mc) return json(res, 403, { error: 'Choose your own password first' });
       if (!can(ses, 'overview')) return json(res, 403, { error: 'Your HQ role cannot see these requests' });
-      const scope = ses.area || (ses.hqRole === 'admin' ? { level: 'national', region: '', district: '' } : null); if (!scope) return json(res, 403, { error: 'Sign in again and choose your office' });
+      const uo = hqUsers[ses.user] && hqUsers[ses.user].office;   // the owner sees every request; an operator sees their account's office (or, if the account has none, the office they chose at sign-in)
+      const scope = ses.hqRole === 'admin' ? { level: 'national', region: '', district: '' } : (uo || ses.area || null); if (!scope) return json(res, 403, { error: 'Sign in again and choose your office' });
+      if (req.method === 'GET' && new URL(req.url, 'http://x').searchParams.get('count')) return json(res, 200, { open: nadmoApi.inbox.list('police', scope).filter(x => x.state === 'requested' || x.state === 'agreed' || x.state === 'on the way').length });
       if (req.method === 'GET') return json(res, 200, { items: nadmoApi.inbox.list('police', scope), office: areaText(scope) });
       if (req.method === 'POST') { const b = await readBody(req); if (!can(ses, 'incidents') && !can(ses, 'broadcast')) return json(res, 403, { error: 'Your HQ role can read these requests but not answer them' }); const r = nadmoApi.inbox.respond('police', String(b.id || ''), String(b.state || ''), b.note, ses.user, scope); if (r.error) return json(res, r.code, { error: r.error }); staffLog(ses, 'hq.nadmo_request', r.item.id, r.item.state); return json(res, 200, { ok: true, item: r.item }); }
       return json(res, 405, { error: 'GET or POST only' });

@@ -1563,6 +1563,7 @@ option { background: var(--bg-deep); }
       <div class="alert-badge" id="alert-badge" style="display:none">0</div>
     </div>
 
+    <div class="topbar-user" id="hq-req" style="cursor:pointer;display:none;margin-right:8px" onclick="HqAuth.openRequests()" title="Support requests from NADMO"><div class="user-info"><div class="user-name">📨 NADMO requests</div><div class="user-role" id="hq-req-n">0 open</div></div></div>
     <div class="topbar-user" onclick="HqAuth.openMenu()" style="cursor:pointer" title="Account">
       <div class="user-avatar" id="hq-user-avatar">HQ</div>
       <div class="user-info">
@@ -1980,6 +1981,10 @@ const HqAuth = (() => {
   }
   function sessionExpired() { if (!token() && !me) return; setToken(''); me = null; show('Your HQ session has ended. Sign in again to continue.'); }
   async function signOut() { try { await api('/api/hq/logout', { method: 'POST' }); } catch (e) {} setToken(''); location.reload(); }
+  /* support requests NADMO sent to the Police: shown in a button on the top bar with the number still open */
+  async function pollRequests() { if (!me || GeamsSync.mode !== 'server' || me.mustChange) return; const r = await api('/api/hq/inbox?count=1'); const b = document.getElementById('hq-req'); if (!b) return; if (!r.ok) { b.style.display = 'none'; return; } b.style.display = ''; document.getElementById('hq-req-n').textContent = r.j.open + ' open'; b.style.outline = r.j.open ? '2px solid #f59e0b' : ''; }
+  setInterval(pollRequests, 30000); setTimeout(pollRequests, 3000);
+  function openRequests() { GeamsApp.openModal('📨 Support requests from NADMO', '<div id="hq-rq"></div>', '<button class="btn btn-ghost btn-sm" onclick="GeamsApp.closeModal()">Close</button>'); const h = GeamsAgencyExtras.mount(document.getElementById('hq-rq'), { api: (p, o) => api(p, o).then(r => ({ s: r.status, j: r.j })), inbox: '/api/hq/inbox', stringify: true, office: 'your office', canAnswer: me.perms.includes('incidents') || me.perms.includes('broadcast'), noSecurity: true }); }
   function openMenu() {
     if (GeamsSync.mode !== 'server') { GeamsApp.showToast('info','No sign-in','HQ is running without a backend'); return; }
     GeamsApp.openModal('👤 ' + (me ? me.user : 'Account'), `
@@ -2099,7 +2104,7 @@ const HqAuth = (() => {
   }
   document.addEventListener('visibilitychange', () => {});
   setInterval(() => { try { storageWarn(true); } catch (e) {} }, 60000);
-  return { gate, can, openPassword, savePassword, submit, sessionExpired, signOut, openMenu, addOperator, setOperatorRole, removeOperator, runBackup, downloadBackup, storageWarn, api, user: () => (me ? me.user : 'HQ'), token };
+  return { gate, can, openPassword, savePassword, submit, sessionExpired, signOut, openMenu, openRequests, addOperator, setOperatorRole, removeOperator, runBackup, downloadBackup, storageWarn, api, user: () => (me ? me.user : 'HQ'), token };
 })();
 GeamsSync.onAuthLost(() => { try { HqAuth.sessionExpired(); } catch (e) {} });
 

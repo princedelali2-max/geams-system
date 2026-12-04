@@ -218,7 +218,10 @@ document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{tab=b.datase
   for(const t of['live','cmd','msg','people','rep','x','bk'])$('t-'+t).classList.toggle('hide',t!==tab);
   if(tab==='live'&&map)setTimeout(()=>map.invalidateSize(),50);if(tab==='people')loadPeople();if(tab==='rep')loadRep();if(tab==='bk')loadLog();if(tab==='x'){if(!window._gx)window._gx=GeamsAgencyExtras.mount($('t-x'),{api:(p,o)=>api(p,o),inbox:'/api/agency/inbox',office:'your office'});else window._gx.reload()}if(tab==='cmd')renderCmd();if(tab==='msg')loadMsgs()});
 
-async function start(){$('login').classList.add('hide');$('app').classList.remove('hide');await refresh();if(timer)clearInterval(timer);timer=setInterval(()=>{if(!document.hidden)refresh()},5000)}
+/* number of NADMO requests still open, shown on the tab so a new one is not missed */
+async function pollReq(){if(!token)return;const r=await api('/api/agency/inbox',{noKick:true});if(r.s!==200)return;const n=(r.j.items||[]).filter(x=>x.state==='requested').length;$('tabx').textContent='NADMO requests'+(n?' ('+n+' new)':'')+' and security';$('tabx').style.outline=n?'2px solid #f59e0b':''}
+setInterval(pollReq,30000);
+async function start(){setTimeout(pollReq,2000);$('login').classList.add('hide');$('app').classList.remove('hide');await refresh();if(timer)clearInterval(timer);timer=setInterval(()=>{if(!document.hidden)refresh()},5000)}
 async function refresh(){const r=await api('/api/agency/overview');
   if(r.s!==200){$('upd').textContent=r.s===0?'Offline: retrying…':(r.j.error||'Error');if(r.s===0||r.s>=500){$('banner').classList.remove('hide');$('banner').textContent=r.s===0?'No connection to the GEAMS server. What you see below is the last information received, and it may be out of date.':(r.j.error||'Server error')}return}
   $('banner').classList.add('hide');O=r.j;$('who').textContent=(O.name||O.user)+' · '+LABEL+' HQ';$('upd').textContent='Updated '+new Date(O.now).toLocaleTimeString()+' · refreshes every '+O.refreshesEverySecs+' s';

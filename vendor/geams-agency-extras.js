@@ -9,7 +9,7 @@
   function mount(host, o) {
     var call = function (p, method, body) { return o.api(p, method ? { method: method, body: o.stringify ? JSON.stringify(body || {}) : (body || {}) } : {}); };
     host.innerHTML = '<div class="card"><h2 style="margin:0 0 6px">Support requests from NADMO</h2><p class="note">NADMO offices ask for help during disasters. You see requests for ' + esc(o.office || 'your office') + '. Your answer goes straight back to the NADMO incident.</p><div id="gx-in">Loading…</div></div>' +
-      '<div class="card"><h2 style="margin:0 0 6px">Two-step sign-in (authenticator app)</h2><div id="gx-mf">Loading…</div></div>';
+      (o.noSecurity ? '<div id="gx-mf" style="display:none"></div>' : '<div class="card"><h2 style="margin:0 0 6px">Two-step sign-in (authenticator app)</h2><div id="gx-mf">Loading…</div></div>');
     var q = function (id) { return host.querySelector('#' + id); };
     function loadInbox() {
       call(o.inbox).then(function (r) {
@@ -41,7 +41,7 @@
         }
       });
     }
-    loadInbox(); loadMfa();
+    loadInbox(); if (!o.noSecurity) loadMfa();
     return { reload: function () { loadInbox(); loadMfa(); } };
   }
   window.GeamsAgencyExtras = { mount: mount };
